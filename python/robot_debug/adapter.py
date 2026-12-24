@@ -11,6 +11,7 @@ import robot_debug
 
 from .debugger import Debugger
 from .protocol import Channel
+from .retry import install as install_retry
 
 CAPABILITIES = {
     "supportsConfigurationDoneRequest": True,
@@ -30,7 +31,7 @@ CAPABILITIES = {
     ],
 }
 NEEDS_PAUSE = {"stackTrace", "scopes", "variables", "setVariable", "evaluate",
-               "exceptionInfo", "robotValues", "continue", "next", "stepIn", "stepOut"}
+               "exceptionInfo", "robotValues", "robotRetry", "continue", "next", "stepIn", "stepOut"}
 
 
 class Adapter:
@@ -163,6 +164,8 @@ class Adapter:
         config = self.config
         if self.debugger.enabled and not config.get("enforceTimeouts"):
             disable_timeouts()
+        if self.debugger.enabled:
+            install_retry(self.debugger)
         targets = config.get("target") or []
         args = ["--listener", "robot_debug.listener.DebugListener"]
         args += [str(arg) for arg in config.get("args") or []]

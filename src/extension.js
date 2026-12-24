@@ -7,6 +7,7 @@ const { variableAt } = require('./parser');
 const { inlineValuesProvider } = require('./inlineValues');
 const { registerLog } = require('./log');
 const { findPython } = require('./python');
+const { registerRetry } = require('./retry');
 const { registerTestExplorer } = require('./testExplorer');
 
 const TYPE = 'robot-debug';
@@ -93,6 +94,7 @@ function activate(context) {
     vscode.commands.registerCommand('robotDebug.debugFile', startFile(false)),
     vscode.commands.registerCommand('robotDebug.runFile', startFile(true)),
   );
+  registerRetry(context);
   return { ...registerTestExplorer(context), log: registerLog(context), inlineValuesProvider };
 }
 

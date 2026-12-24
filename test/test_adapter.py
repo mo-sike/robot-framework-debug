@@ -7,6 +7,7 @@ import os
 import queue
 import subprocess
 import sys
+import shutil
 import tempfile
 import threading
 import time
@@ -430,6 +431,120 @@ class AdapterTest(unittest.TestCase):
         self.finish(1)
         self.assertEqual(len(self.client.ended), 3)
         self.assertNotIn("shared setup", self.client.output)
+
+    def start_retry(self, test, **config):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        self.path = shutil.copy(os.path.join(HERE, "fixtures", "retry.robot"), folder)
+        self.start(test, target=self.path, **config)
+        return self.stopped("exception")
+
+    def edit(self, old, new):
+        with open(self.path, encoding="utf-8") as file:
+            text = file.read()
+        self.assertEqual(text.count(old), 1)
+        with open(self.path, "w", encoding="utf-8") as file:
+            file.write(text.replace(old, new))
+
+    def retry(self, check=True):
+        return self.client.request("robotRetry", check)
+
+    def finish_retried(self, retries=1):
+        """The run has passed, also according to the files Robot has written."""
+        from robot.api import ExecutionResult
+
+        self.finish()
+        result = ExecutionResult(os.path.join(self.outputdir, "output.xml"))
+        self.assertEqual((result.statistics.total.passed, result.statistics.total.failed), (1, 0))
+        warnings = [item.message for item in result.errors.messages]
+        self.assertEqual(sum("was retried" in item for item in warnings), retries, warnings)
+        self.assertTrue(os.path.exists(os.path.join(self.outputdir, "log.html")))
+        return result.suite.tests[0]
+
+    def test_retry_edited_keyword(self):
+        self.assertEqual(self.start_retry("Assign"), line_of(self.path, "Evaluate    1 / 0"))
+        self.edit("Evaluate    1 / 0", "Evaluate    40 + 2")
+        self.retry()
+        test = self.finish_retried()
+        self.assertEqual([item.status for item in test.body], ["FAIL", "PASS", "PASS"])
+        self.assertEqual(self.client.traces, {"Assign": []})
+
+    def test_retry_misspelled_keyword_with_lines_added_above(self):
+        self.start_retry("Misspelled")
+        self.edit("    Lgo    hello", "    # comment\n    Log    new\n    Log    hello")
+        self.retry()
+        self.finish_retried()
+
+    def test_retry_without_editing(self):
+        line = self.start_retry("Needs Variable")
+        self.retry()
+        self.assertEqual(self.stopped("exception"), line)
+        self.evaluate("${value} =    Set Variable    right", "repl")
+        self.retry()
+        self.finish_retried(retries=2)
+
+    def test_fix_is_used_in_later_iterations(self):
+        self.start_retry("Loop With Keyword")
+        self.assertEqual(self.names(), ["Check Item", "Loop With Keyword"])
+        self.edit("Should Be True    ${item} > 1", "Should Be True    ${item} > 0")
+        self.retry()
+        self.finish_retried()
+
+    def test_retry_setup_and_teardown(self):
+        self.start_retry("Fixtures")
+        self.edit("Fail    in setup", "Log    fixed setup")
+        self.retry()
+        self.stopped("exception")
+        self.edit("Fail    in teardown", "Log    fixed teardown")
+        self.retry()
+        test = self.finish_retried(retries=2)
+        self.assertEqual((test.setup.status, test.teardown.status), ("PASS", "PASS"))
+
+    def test_retry_nested_and_inline(self):
+        self.start_retry("Nested")
+        self.edit("Run Keyword    Fail    nested", "Run Keyword    Log    nested")
+        self.retry()
+        self.stopped("exception")
+        self.edit("Fail    inline", "Log    inline")
+        self.retry()
+        self.finish_retried(retries=2)
+
+    def test_retry_template(self):
+        self.start_retry("Template")
+        self.edit("    2    3", "    3    3")
+        self.retry()
+        self.finish_retried()
+
+    def test_retry_handled_failure(self):
+        self.start_retry("Handled", filters=["all"])
+        self.edit("Ignore Error    Fail    ignored", "Ignore Error    Log    fixed")
+        self.retry()
+        self.finish_retried()
+
+    def test_retry_then_give_up(self):
+        self.start_retry("Loop With Keyword")
+        self.edit("Should Be True    ${item} > 1", "Fail    still broken")
+        self.retry()
+        line = self.stopped("exception")
+        self.assertEqual(self.client.request("exceptionInfo", threadId=1)["description"],
+                         "still broken")
+        self.resume()
+        self.finish(1)
+        trace = self.client.traces["Loop With Keyword"]
+        self.assertEqual([(name, number) for name, _, number in trace][0], ("Fail", line))
+        self.assertEqual(len(trace), 2)
+
+    def test_retry_that_is_not_possible(self):
+        self.start_retry("Assign")
+        self.edit("    ${x} =    Evaluate    1 / 0\n", "")
+        response = self.retry(check=False)
+        self.assertFalse(response["success"])
+        self.assertIn("was removed", response["message"])
+        self.resume()  # Still paused
+        self.finish(1)
+        self.start("Simple", [(MAIN, line_of(MAIN, "Add One"))])
+        self.stopped("breakpoint")
+        self.assertIn("just failed", self.retry(check=False)["message"])
 
     def test_no_orphan_when_editor_disappears(self):
         self.start("Long Running")

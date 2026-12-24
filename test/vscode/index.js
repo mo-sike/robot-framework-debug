@@ -1,6 +1,8 @@
 'use strict';
 // Runs inside VS Code: see "Development" in README.md.
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const vscode = require('vscode');
 
@@ -164,6 +166,38 @@ exports.run = async () => {
   await vscode.commands.executeCommand('robotDebug.runFailed');
   assert.ok(ran.includes(everything[1]) && ran.includes(everything[3]));
   assert.ok(!ran.includes(everything[0]) && !ran.includes(everything[2]));
+
+  // Fix and retry, with a file that has unsaved changes
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'robot-debug-'));
+  const copy = path.join(folder, 'retry.robot');
+  fs.copyFileSync(path.join(path.dirname(MAIN), 'retry.robot'), copy);
+  const broken = await vscode.workspace.openTextDocument(copy);
+  await vscode.window.showTextDocument(broken);
+  ran.length = 0;
+  const available = [];
+  vscode.debug.onDidReceiveDebugSessionCustomEvent(({ event, body }) => {
+    if (event === 'robotRetry') {
+      available.push(body.available);
+    }
+  });
+  await vscode.debug.startDebugging(undefined, {
+    type: 'robot-debug', request: 'launch', name: 'retry', target: copy, args: ['--test', 'Assign'],
+  });
+  await at('retry.robot', '1 / 0');
+  const fix = new vscode.WorkspaceEdit();
+  const start = broken.getText().indexOf('1 / 0');
+  fix.replace(broken.uri, new vscode.Range(
+    broken.positionAt(start), broken.positionAt(start + 5)), '40 + 2');
+  await vscode.workspace.applyEdit(fix);
+  assert.ok(broken.isDirty);
+  assert.deepStrictEqual(available, [true]);
+  const retried = new Promise((resolve) => { vscode.debug.onDidTerminateDebugSession(resolve); });
+  await vscode.commands.executeCommand('robotDebug.retry');
+  await retried;
+  assert.deepStrictEqual(ran, ['retry.robot Assign PASS']);
+  assert.deepStrictEqual(available, [true, false]);
+  assert.ok(!broken.isDirty);
+  fs.rmSync(folder, { recursive: true, force: true });
 
   // Failures are located where they happened
   const { createFailure } = require(path.join(extension.extensionPath, 'src', 'testExplorer'));

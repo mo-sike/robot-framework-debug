@@ -2,7 +2,7 @@
   "name": "robot-framework-debug",
   "displayName": "Robot Framework Runner & Debugger",
   "description": "Run and debug Robot Framework .robot test files: run button, breakpoints, step into keywords and Python code, variables, and pause on failure.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "mo-sike",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/mo-sike/robot-framework-debug.git" },
@@ -126,12 +126,16 @@
       { "command": "robotDebug.runTag", "title": "Run Robot Tests by Tag...", "category": "Robot", "icon": "$(tag)" },
       { "command": "robotDebug.runFolder", "title": "Run Robot Tests in Folder", "category": "Robot" },
       { "command": "robotDebug.debugFolder", "title": "Debug Robot Tests in Folder", "category": "Robot" },
+      { "command": "robotDebug.retry", "title": "Retry Failed Keyword", "category": "Robot", "icon": "$(debug-restart-frame)", "enablement": "robotDebug.canRetry" },
       { "command": "robotDebug.openLog", "title": "Open Latest Robot Log", "category": "Robot", "icon": "$(output)" }
     ],
     "menus": {
       "editor/title/run": [
         { "command": "robotDebug.runFile", "when": "resourceExtname == .robot", "group": "1_run@1" },
         { "command": "robotDebug.debugFile", "when": "resourceExtname == .robot", "group": "1_run@2" }
+      ],
+      "debug/toolBar": [
+        { "command": "robotDebug.retry", "when": "debugType == robot-debug && robotDebug.canRetry", "group": "navigation@1" }
       ],
       "explorer/context": [
         { "command": "robotDebug.runFolder", "when": "explorerResourceIsFolder && robotDebug.hasTests", "group": "robot@1" },

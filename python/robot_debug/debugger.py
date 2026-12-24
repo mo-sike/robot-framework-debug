@@ -6,6 +6,7 @@ import signal
 
 from .breakpoints import Breakpoints
 from .pycode import PythonTracer
+from .retry import Call, EditedFiles
 from .variables import VariableView, render
 
 # Keywords that handle the failure of the keyword they run.
@@ -68,6 +69,10 @@ class Debugger:
         self.failure = ""
         self.failures = []  # Of the running test, outside other keywords
         self.suite_failures = []  # One list per running suite, from its setup
+        self.calls = []
+        self.files = EditedFiles()
+        self.retry_target = None  # The call that can be retried while paused
+        self.retry = None  # The call to be retried, until it has ended
         self.evaluating = None  # Log messages collected while a console keyword runs.
         self.view = None
 
@@ -115,6 +120,8 @@ class Debugger:
                       line, self._context().variables.current, len(self.python.stack()))
         self.entries.append(entry)
         self.python.sync()
+        if self.enabled and entry.source.lower().endswith((".robot", ".resource")):
+            self.files.remember(entry.source)
         if not self.enabled or attrs.get("status") == "NOT RUN":
             return
         if parent and (parent.source, parent.line) == (entry.source, entry.line):
@@ -129,10 +136,10 @@ class Debugger:
         entry = self.entries[-1]
         if attrs.get("status") == "FAIL":
             self._record_failure(entry)
-        if self.enabled and attrs.get("status") == "FAIL":
+        if self.enabled and attrs.get("status") == "FAIL" and not self.retry:
             if not entry.failure_reported and self._should_break_on_failure(entry):
                 entry.failure_reported = True
-                self.pause("exception", self.failure or "Keyword '%s' failed." % entry.name)
+                self._pause_on_failure(entry)
             if entry.failure_reported and len(self.entries) > 1:
                 self.entries[-2].failure_reported = True
         self.entries.pop()
@@ -144,11 +151,58 @@ class Debugger:
         if not trace or is_keyword and (trace[-1]["source"], trace[-1]["line"]) != (
                 entry.source, entry.line):
             trace.append(call)
-        if len(self.entries) > 1:
-            failures = self.entries[-2].failures
-        else:
-            failures = self.failures if self.test else self.suite_failures[-1]
-        failures.append(Failure(trace, entry.kind == "TRY" and self._catches(entry)))
+        self._failures_in(self.entries[:-1]).append(
+            Failure(trace, entry.kind == "TRY" and self._catches(entry)))
+
+    def _failures_in(self, entries):
+        if entries:
+            return entries[-1].failures
+        return self.failures if self.test else self.suite_failures[-1]
+
+    # Retrying failed keywords
+
+    def start_call(self, data):
+        parent = self.entries[-1] if self.entries else None
+        call = Call(data, len(self.entries), parent and parent.failure_reported)
+        self.calls.append(call)
+        return call
+
+    def _pause_on_failure(self, entry):
+        # Retry the whole statement: for `Run Keyword    Fail`, that is `Run Keyword`.
+        first = len(self.entries) - 1
+        while first and (self.entries[first - 1].source, self.entries[first - 1].line) == (
+                entry.source, entry.line):
+            first -= 1
+        self.retry_target = next((call for call in self.calls if call.depth >= first), None)
+        self.channel.event("robotRetry", available=bool(self.retry_target))
+        self.pause("exception", self.failure or "Keyword '%s' failed." % entry.name)
+        self.retry_target = None
+        self.channel.event("robotRetry", available=False)
+
+    def on_robotRetry(self, args):
+        call = self.retry_target
+        if not call:
+            raise RuntimeError("Only a keyword that has just failed can be retried.")
+        entry = self.entries[call.depth]
+        self.files.update(call.data, entry.source, entry.line)
+        self.retry = call
+        self._resume("run")
+        self.channel.event("continued", threadId=1, allThreadsContinued=True)
+
+    def take_retry(self, call, failed):
+        """Called when a keyword has ended. Returns whether to run it again."""
+        if self.retry is not call:
+            return False
+        from robot.output import LOGGER
+
+        self.retry = None
+        if failed:
+            self._failures_in(self.entries).pop()
+        if self.entries:
+            self.entries[-1].failure_reported = call.parent_reported
+        # Shown at the top of log.html: the test may pass only because of this.
+        LOGGER.warn("Failed keyword '%s' was retried in the debugger." % call.data.name)
+        return True
 
     def log_message(self, message):
         text, level = message["message"], message["level"]
@@ -165,6 +219,8 @@ class Debugger:
     # Deciding when to stop
 
     def _stop_reason(self, entry):
+        if self.retry:
+            return None
         point = self.breakpoints.get(entry.source, entry.line)
         if point and self._breakpoint_hit(point):
             return "breakpoint"

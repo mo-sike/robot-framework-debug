@@ -19,6 +19,8 @@ Run and debug Robot Framework `.robot` test files in VS Code. No dependencies be
 - Local, suite and global variables: inspect, change, watch, and hover in the editor
 - Pauses where a keyword fails, before teardowns run. Failures handled by `TRY/EXCEPT`,
   `Run Keyword And Ignore Error` and similar are skipped; see *Breakpoints* in the debug view
+- Fix and retry: when paused on a failed keyword, edit its line and click *Retry Failed Keyword*
+  in the debug toolbar. If it passes, the test goes on. `log.html` shows both attempts and a warning
 - Debug Console runs keywords while paused: `Click    id:submit` or `${x} =    Get Text    id:a`
 - Stop runs teardowns and writes `log.html`; press Stop again to kill the run
 - Variable values shown beside the code while paused (turn off with `debug.inlineValues`)
@@ -55,6 +57,8 @@ Also available: `python`, `cwd`, `stopOnEntry`, `showLogMessages`, `enforceTimeo
 - No code completion, linting or go to definition.
 - `[Timeout]` settings are off while debugging, unless `enforceTimeouts` is set.
 - A failure in `TRY` that no `EXCEPT` matches does not pause at the failing keyword.
+- Retry reads only the failed line again. Other edits, new lines above it, and changes to Python
+  libraries are used in the next run.
 - With Robot Framework older than 6.1, running files does not use `__init__.robot`.
 - The Testing view finds tests in space-separated files with English section headers.
 
