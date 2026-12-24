@@ -22,6 +22,8 @@ Run and debug Robot Framework `.robot` test files in VS Code. No dependencies be
 - Debug Console runs keywords while paused: `Click    id:submit` or `${x} =    Get Text    id:a`
 - Stop runs teardowns and writes `log.html`; press Stop again to kill the run
 - Variable values shown beside the code while paused (turn off with `debug.inlineValues`)
+- Run or debug a folder from the Testing view, or by right-clicking it in the Explorer. It runs
+  as one suite: setups in `__init__.robot` run once, and one `log.html` covers everything
 - Testing view with results for each test, and failures shown on the line that failed
 - Rerun only the failed tests, from the button at the top of the Testing view
 - Tags: *Run Robot Tests by Tag* in the Command Palette, or type `@robotDebug:smoke` in the
@@ -53,7 +55,7 @@ Also available: `python`, `cwd`, `stopOnEntry`, `showLogMessages`, `enforceTimeo
 - No code completion, linting or go to definition.
 - `[Timeout]` settings are off while debugging, unless `enforceTimeouts` is set.
 - A failure in `TRY` that no `EXCEPT` matches does not pause at the failing keyword.
-- The Testing view runs each file separately, so `log.html` covers the last file.
+- With Robot Framework older than 6.1, running files does not use `__init__.robot`.
 - The Testing view finds tests in space-separated files with English section headers.
 
 ## Development

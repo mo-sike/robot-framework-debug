@@ -125,9 +125,4 @@ function closing(text, index, open, close) {
   return undefined;
 }
 
-/** `--test` takes a glob pattern; make the name match literally. */
-function escapePattern(name) {
-  return name.replace(/[[*?]/g, '[$&]');
-}
-
-module.exports = { parseSuite, variablesIn, variableAt, escapePattern };
+module.exports = { parseSuite, variablesIn, variableAt };

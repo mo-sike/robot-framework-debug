@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('assert');
 const test = require('node:test');
-const { parseSuite, variablesIn, variableAt, escapePattern } = require('../src/parser');
+const { parseSuite, variablesIn, variableAt } = require('../src/parser');
 
 test('finds tests only in test sections', () => {
   const text = '*** Settings ***\nLibrary  X\n*** Test Cases ***\n# note\nFirst Test\n    Log    a\n\n'
@@ -66,8 +66,4 @@ test('finds the variable under the cursor', () => {
   assert.strictEqual(at(28), '${b}');
   assert.strictEqual(at(0), undefined);
   assert.strictEqual(at(35), undefined);
-});
-
-test('escapes glob characters', () => {
-  assert.strictEqual(escapePattern('Is [a] *ok*?'), 'Is [[]a] [*]ok[*][?]');
 });

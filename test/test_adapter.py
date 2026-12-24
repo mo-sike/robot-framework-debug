@@ -42,6 +42,7 @@ class Client:
         self.output = ""
         self.results = {}
         self.traces = {}
+        self.ended = []
         self.log = None
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -59,6 +60,8 @@ class Client:
                 self.output += message["body"]["output"]
             elif message["event"] == "robotTestEnded":
                 self.results[message["body"]["name"]] = message["body"]["status"]
+                self.ended.append((os.path.basename(message["body"]["source"]),
+                                   message["body"]["name"], message["body"]["status"]))
                 self.traces[message["body"]["name"]] = [
                     (call["name"].split(".")[-1], os.path.normcase(call["source"]), call["line"])
                     for call in message["body"]["trace"]]
@@ -390,6 +393,43 @@ class AdapterTest(unittest.TestCase):
                                      names=names)["values"]
         self.assertEqual(set(values), set(names) - {"${nope}"})
         self.assertEqual([values[name] for name in names[:3]], ["41", "42", "'from suite'"])
+
+    def shared(self, *path):
+        return os.path.join(HERE, "fixtures", "shared", *path)
+
+    def test_files_run_as_one_suite(self):
+        first, second = self.shared("first.robot"), self.shared("deeper", "second.robot")
+        self.start("*", target=[first, second])
+        self.stopped("exception")
+        self.resume()
+        self.finish(1)
+        self.assertEqual(sorted(self.client.ended), [
+            ("first.robot", "Only In First [x]", "PASS"), ("first.robot", "Same Name", "FAIL"),
+            ("second.robot", "Same Name", "PASS")])
+        if VERSION >= "6.1":
+            self.assertEqual(self.client.output.count("shared setup"), 1)
+            self.assertEqual(self.client.output.count("shared teardown"), 1)
+
+    def test_selected_tests_of_several_files(self):
+        first, second = self.shared("first.robot"), self.shared("deeper", "second.robot")
+        self.start("*", target=[first, second], testSelection={first: ["Only In First [x]"]})
+        self.finish()
+        self.assertEqual(sorted(self.client.ended), [
+            ("first.robot", "Only In First [x]", "PASS"), ("second.robot", "Same Name", "PASS")])
+
+    def test_selected_test_of_one_file(self):
+        first = self.shared("first.robot")
+        self.start("*", target=[first], testSelection={first: ["Only In First [x]"]})
+        self.finish()
+        self.assertEqual(self.client.ended, [("first.robot", "Only In First [x]", "PASS")])
+
+    @unittest.skipIf(VERSION < "6.1", "Requires --parseinclude")
+    def test_files_run_without_init_files(self):
+        targets = [self.shared("first.robot"), self.shared("deeper", "second.robot")]
+        self.start("*", target=targets, filters=[], useInitFiles=False)
+        self.finish(1)
+        self.assertEqual(len(self.client.ended), 3)
+        self.assertNotIn("shared setup", self.client.output)
 
     def test_no_orphan_when_editor_disappears(self):
         self.start("Long Running")

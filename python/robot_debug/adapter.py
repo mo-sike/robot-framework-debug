@@ -167,8 +167,10 @@ class Adapter:
         args = ["--listener", "robot_debug.listener.DebugListener"]
         args += [str(arg) for arg in config.get("args") or []]
         targets = [targets] if isinstance(targets, str) else targets
-        if len(targets) == 1 and config.get("useInitFiles", True):
-            targets = self._include_init_files(targets[0])
+        if config.get("testSelection"):
+            args += ["--prerunmodifier", "robot_debug.selection.SelectTests"]
+        if config.get("useInitFiles", True):
+            targets = self._include_init_files(targets)
         args += targets
         print("Robot Framework %s, Python %s (%s)" % (
             self.robot_version, sys.version.split()[0], sys.executable))
@@ -179,16 +181,31 @@ class Adapter:
         except KeyboardInterrupt:
             return 253
 
-    def _include_init_files(self, target):
-        """Run a single file through its topmost parent folder that has an
-        `__init__.robot`, so that the setups defined in those files are run."""
+    def _include_init_files(self, targets):
+        """Run files through their common folder, or a single file through its topmost
+        parent folder that has an `__init__.robot`. Setups defined in those files are
+        then run, once, and several files get one suite structure and one log."""
         version = tuple(int(part) for part in re.findall(r"\d+", self.robot_version)[:2])
-        if version < (6, 1) or not os.path.isfile(target):
-            return [target]
-        target = root = os.path.abspath(target)
-        while os.path.isfile(os.path.join(os.path.dirname(root), "__init__.robot")):
-            root = os.path.dirname(root)
-        return [target] if root == target else ["--parseinclude", glob.escape(target), root]
+        if version < (6, 1) or not targets or not all(map(os.path.isfile, targets)):
+            return targets
+        files = [os.path.abspath(target) for target in targets]
+        if len(files) == 1:
+            root = files[0]
+        else:
+            try:
+                root = os.path.commonpath([os.path.dirname(file) for file in files])
+            except ValueError:  # On different drives
+                return targets
+        if os.path.isfile(root) or has_init_file(root):
+            while has_init_file(os.path.dirname(root)) and root != os.path.dirname(root):
+                root = os.path.dirname(root)
+        if os.path.isfile(root):
+            return [root]
+        return [arg for file in files for arg in ("--parseinclude", glob.escape(file))] + [root]
+
+
+def has_init_file(folder):
+    return os.path.isfile(os.path.join(folder, "__init__.robot"))
 
 
 def disable_timeouts():

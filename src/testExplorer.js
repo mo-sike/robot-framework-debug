@@ -2,7 +2,7 @@
 
 const path = require('path');
 const vscode = require('vscode');
-const { parseSuite, escapePattern } = require('./parser');
+const { parseSuite } = require('./parser');
 
 const PATTERN = '**/*.robot';
 const EXCLUDE = '**/{node_modules,.venv,venv,site-packages}/**';
@@ -12,6 +12,7 @@ function registerTestExplorer(context) {
   const controller = vscode.tests.createTestController('robotDebug', 'Robot Framework');
   context.subscriptions.push(controller);
 
+  const files = new Map(); // file id -> file item
   const initTags = new Map(); // folder -> suite tags of its __init__.robot
   const failed = new Map(); // test id -> file id
 
@@ -31,13 +32,16 @@ function registerTestExplorer(context) {
     }
     const { tests } = parseSuite(text, inheritedTags(uri));
     if (!tests.length) {
-      controller.items.delete(id);
+      removeFile(id);
       return;
     }
-    let file = controller.items.get(id);
+    let file = files.get(id);
     if (!file) {
-      file = controller.createTestItem(id, vscode.workspace.asRelativePath(uri), uri);
-      controller.items.add(file);
+      file = controller.createTestItem(id, path.basename(uri.fsPath), uri);
+      file.sortText = `2 ${file.label}`;
+      folderItems(uri).add(file);
+      files.set(id, file);
+      updateContext();
     }
     file.children.replace(tests.map((test) => {
       const item = controller.createTestItem(`${id}::${test.name}`, test.name, uri);
@@ -46,6 +50,56 @@ function registerTestExplorer(context) {
       item.description = test.tags.join(', ');
       return item;
     }));
+  }
+
+  /** The collection for a file: that of its folder item, which is created if needed. */
+  function folderItems(uri) {
+    const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri);
+    if (!workspaceFolder) {
+      return controller.items;
+    }
+    const names = path.relative(workspaceFolder.uri.fsPath, path.dirname(uri.fsPath))
+      .split(path.sep).filter(Boolean);
+    let folder = workspaceFolder.uri;
+    let items = controller.items;
+    const enter = (label) => {
+      const id = `folder:${folder}`;
+      let item = items.get(id);
+      if (!item) {
+        item = controller.createTestItem(id, label, folder);
+        item.sortText = `1 ${label}`; // Before files
+        items.add(item);
+      }
+      items = item.children;
+    };
+    if (vscode.workspace.workspaceFolders.length > 1) {
+      enter(workspaceFolder.name);
+    }
+    for (const name of names) {
+      folder = vscode.Uri.joinPath(folder, name);
+      enter(name);
+    }
+    return items;
+  }
+
+  function removeFile(id) {
+    let item = files.get(id);
+    if (!item) {
+      return;
+    }
+    files.delete(id);
+    let { parent } = item;
+    (parent ? parent.children : controller.items).delete(id);
+    while (parent && !parent.children.size) { // Folders without tests are not shown.
+      item = parent;
+      parent = item.parent;
+      (parent ? parent.children : controller.items).delete(item.id);
+    }
+    updateContext();
+  }
+
+  function updateContext() {
+    vscode.commands.executeCommand('setContext', 'robotDebug.hasTests', files.size > 0);
   }
 
   /** Tags of an `__init__.robot` also apply to the tests in its folder and below. */
@@ -58,7 +112,7 @@ function registerTestExplorer(context) {
       initTags.delete(folder);
     }
     if (String(old || '') !== String(tags || '')) {
-      controller.items.forEach((file) => {
+      files.forEach((file) => {
         if (file.uri.fsPath.startsWith(folder + path.sep)) {
           load(file.uri);
         }
@@ -70,7 +124,7 @@ function registerTestExplorer(context) {
     if (isInit(uri)) {
       updateInit(uri, undefined);
     }
-    controller.items.delete(uri.toString());
+    removeFile(uri.toString());
   }
 
   async function load(uri) {
@@ -93,9 +147,9 @@ function registerTestExplorer(context) {
   }
 
   async function discover() {
-    const files = await vscode.workspace.findFiles(PATTERN, EXCLUDE);
-    await Promise.all(files.filter(isInit).map(load));
-    await Promise.all(files.filter((uri) => !isInit(uri)).map(load));
+    const found = await vscode.workspace.findFiles(PATTERN, EXCLUDE);
+    await Promise.all(found.filter(isInit).map(load));
+    await Promise.all(found.filter((uri) => !isInit(uri)).map(load));
     vscode.workspace.textDocuments.forEach(loadDocument);
   }
 
@@ -121,18 +175,34 @@ function registerTestExplorer(context) {
 
   const profile = (label, kind, noDebug) => controller.createRunProfile(
     label, kind,
-    (request, token) => runTests(controller, request, token, noDebug, onResult), true);
+    (request, token) => runTests(controller, files, request, token, noDebug, onResult), true);
   const profiles = {
     run: profile('Run', vscode.TestRunProfileKind.Run, true),
     debug: profile('Debug', vscode.TestRunProfileKind.Debug, false),
   };
 
-  const runItems = (items) => runTests(
-    controller, new vscode.TestRunRequest(items, undefined, profiles.run), undefined, true, onResult);
+  const runItems = (items, noDebug = true) => runTests(
+    controller, files,
+    new vscode.TestRunRequest(items, undefined, noDebug ? profiles.run : profiles.debug),
+    undefined, noDebug, onResult);
+
+  const runFolder = (noDebug) => async (uri) => {
+    if (!(uri instanceof vscode.Uri)) {
+      return;
+    }
+    await ready;
+    const items = [...files.values()].filter(
+      (file) => file.uri.fsPath.startsWith(uri.fsPath + path.sep));
+    if (items.length) {
+      await runItems(items, noDebug);
+    } else {
+      vscode.window.showInformationMessage('This folder has no Robot Framework tests.');
+    }
+  };
 
   async function runFailed() {
     const items = [...failed].map(([id, file]) => {
-      const parent = controller.items.get(file);
+      const parent = files.get(file);
       return parent && parent.children.get(id);
     }).filter(Boolean);
     if (items.length) {
@@ -146,7 +216,7 @@ function registerTestExplorer(context) {
   async function runTag(tags) {
     await ready;
     const byTag = new Map();
-    controller.items.forEach((file) => file.children.forEach((test) => test.tags.forEach(({ id }) => {
+    files.forEach((file) => file.children.forEach((test) => test.tags.forEach(({ id }) => {
       byTag.set(id, [...(byTag.get(id) || []), test]);
     })));
     if (!byTag.size) {
@@ -168,57 +238,71 @@ function registerTestExplorer(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand('robotDebug.runFailed', runFailed),
     vscode.commands.registerCommand('robotDebug.runTag', runTag),
+    vscode.commands.registerCommand('robotDebug.runFolder', runFolder(true)),
+    vscode.commands.registerCommand('robotDebug.debugFolder', runFolder(false)),
   );
   const ready = discover();
-  return { controller, profiles, ready };
+  return { files, profiles, ready };
 }
 
 function isInit(uri) {
   return /^__init__\.robot$/i.test(path.basename(uri.fsPath));
 }
 
-async function runTests(controller, request, requestToken, noDebug, onResult) {
+async function runTests(controller, files, request, requestToken, noDebug, onResult) {
   const run = controller.createTestRun(request);
   const token = requestToken || run.token;
   try {
-    for (const [file, tests] of selectTests(controller, request)) {
+    // One session, and so one log, for everything in a workspace folder
+    const sessions = new Map();
+    for (const [file, tests] of selectTests(controller, files, request)) {
+      const folder = vscode.workspace.getWorkspaceFolder(file.uri);
+      sessions.set(folder, (sessions.get(folder) || new Map()).set(file, tests));
+    }
+    for (const [folder, selected] of sessions) {
       if (token.isCancellationRequested) {
         break;
       }
-      await runFile(run, file, tests, token, noDebug, onResult);
+      await runSession(run, folder, selected, token, noDebug, onResult);
     }
   } finally {
     run.end();
   }
 }
 
-/** Selected tests by file: Map(file item -> test items). */
-function selectTests(controller, request) {
+/** Selected tests by file: Map(file item -> Set of test items). */
+function selectTests(controller, files, request) {
   const selected = new Map();
   const excluded = new Set(request.exclude);
-  const add = (file, test) => {
-    if (!excluded.has(file) && !excluded.has(test)) {
-      selected.set(file, (selected.get(file) || new Set()).add(test));
+  const add = (item) => {
+    if (excluded.has(item)) {
+      return;
+    }
+    if (item.parent && files.get(item.parent.id) === item.parent) {
+      selected.set(item.parent, (selected.get(item.parent) || new Set()).add(item));
+    } else {
+      item.children.forEach(add); // A folder or a file
     }
   };
-  for (const item of request.include || [...controller.items].map(([, file]) => file)) {
-    if (item.parent) {
-      add(item.parent, item);
-    } else {
-      item.children.forEach((test) => add(item, test));
-    }
-  }
+  (request.include || controller.items).forEach(add);
   return selected;
 }
 
 let lastRunId = 0;
 
-async function runFile(run, file, tests, token, noDebug, onResult) {
+/** Run the selected tests of one workspace folder. */
+async function runSession(run, folder, selected, token, noDebug, onResult) {
   const runId = ++lastRunId;
+  const tests = [...selected.values()].flatMap((items) => [...items]);
   const pending = new Set(tests);
   pending.forEach((test) => run.enqueued(test));
-  const args = tests.size === file.children.size
-    ? [] : [...tests].flatMap((test) => ['--test', escapePattern(test.label)]);
+  const testSelection = {}; // Only for files of which some tests are left out
+  for (const [file, items] of selected) {
+    if (items.size < file.children.size) {
+      testSelection[file.uri.fsPath] = [...items].map((test) => test.label);
+    }
+  }
+  const [first] = selected.keys();
 
   let finished;
   const done = new Promise((resolve) => { finished = resolve; });
@@ -230,7 +314,7 @@ async function runFile(run, file, tests, token, noDebug, onResult) {
       }
     }),
     vscode.debug.onDidReceiveDebugSessionCustomEvent(({ session, event, body }) => {
-      const test = isOurs(session) && [...tests].find((item) => item.label === body.name);
+      const test = isOurs(session) && findTest(tests, body);
       if (!test) {
         return;
       }
@@ -246,13 +330,14 @@ async function runFile(run, file, tests, token, noDebug, onResult) {
   ];
   try {
     const started = await vscode.debug.startDebugging(
-      vscode.workspace.getWorkspaceFolder(file.uri),
+      folder,
       {
         type: 'robot-debug',
         request: 'launch',
-        name: tests.size === 1 ? [...tests][0].label : file.label,
-        target: file.uri.fsPath,
-        args,
+        name: tests.length === 1 ? tests[0].label
+          : selected.size === 1 ? first.label : `${selected.size} Robot files`,
+        target: [...selected.keys()].map((file) => file.uri.fsPath),
+        testSelection,
         testRunId: runId,
       },
       { noDebug },
@@ -270,6 +355,15 @@ async function runFile(run, file, tests, token, noDebug, onResult) {
       run.errored(test, new vscode.TestMessage('The test was not run. See the Debug Console.'));
     }
   });
+}
+
+/** Different files may have tests with the same name. */
+function findTest(tests, { name, source }) {
+  const normalize = (file) => (process.platform === 'win32'
+    ? path.normalize(file).toLowerCase() : path.normalize(file));
+  const named = tests.filter((test) => test.label === name);
+  return named.length < 2 || !source ? named[0]
+    : named.find((test) => normalize(test.uri.fsPath) === normalize(source));
 }
 
 function report(run, test, { status, message, elapsed, trace }) {

@@ -25,7 +25,7 @@ function eventually(check, what) {
 
 exports.run = async () => {
   const extension = vscode.extensions.getExtension('mo-sike.robot-framework-debug');
-  const { controller, profiles, ready, log, inlineValuesProvider } = await extension.activate();
+  const { files, profiles, ready, log, inlineValuesProvider } = await extension.activate();
   await vscode.workspace.getConfiguration('robotDebug').update(
     'python', process.env.ROBOT_DEBUG_TEST_PYTHON, vscode.ConfigurationTarget.Global);
   await vscode.workspace.getConfiguration('robotDebug').update(
@@ -96,7 +96,7 @@ exports.run = async () => {
 
   // Run selected tests through the Testing view
   await ready;
-  const file = controller.items.get(document.uri.toString());
+  const file = files.get(document.uri.toString());
   assert.ok(file, 'main.robot is listed');
   const results = {};
   vscode.debug.onDidReceiveDebugSessionCustomEvent(({ event, body }) => {
@@ -122,7 +122,7 @@ exports.run = async () => {
   assert.deepStrictEqual(results, { 'Unhandled Failure': 'FAIL' });
 
   // Tags, also from __init__.robot
-  const failing = controller.items.get(
+  const failing = files.get(
     vscode.Uri.file(path.join(path.dirname(MAIN), 'failing', 'failures.robot')).toString());
   const tags = {};
   failing.children.forEach((item) => { tags[item.label] = item.tags.map(({ id }) => id); });
@@ -134,6 +134,36 @@ exports.run = async () => {
   Object.keys(results).forEach((name) => delete results[name]);
   await vscode.commands.executeCommand('robotDebug.runTag', ['Slow']);
   assert.deepStrictEqual(results, { 'Handled Then Failed': 'FAIL' });
+
+  // A folder runs as one session, and results go to the right one of two tests with one name
+  const shared = vscode.Uri.file(path.join(path.dirname(MAIN), 'shared'));
+  const second = files.get(vscode.Uri.joinPath(shared, 'deeper', 'second.robot').toString());
+  assert.strictEqual(second.parent.label, 'deeper');
+  assert.strictEqual(second.parent.parent.label, 'shared');
+  assert.strictEqual(second.parent.parent.parent, undefined);
+  const { TestRunRequest } = vscode;
+  const runs = [];
+  const ran = [];
+  vscode.debug.onDidStartDebugSession((item) => runs.push(item.name));
+  vscode.debug.onDidReceiveDebugSessionCustomEvent(({ event, body }) => {
+    if (event === 'robotTestEnded') {
+      ran.push(`${path.basename(body.source)} ${body.name} ${body.status}`);
+    }
+  });
+  const everything = ['first.robot Only In First [x] PASS', 'first.robot Same Name FAIL',
+    'second.robot Same Name PASS', 'third.robot Not Selected FAIL'];
+  await profiles.run.runHandler(new TestRunRequest([second.parent.parent]), source.token);
+  assert.deepStrictEqual(ran.splice(0).sort(), everything);
+  assert.deepStrictEqual(runs.splice(0), ['3 Robot files']);
+  await vscode.commands.executeCommand('robotDebug.runFolder', shared);
+  assert.deepStrictEqual(ran.splice(0).sort(), everything);
+  await profiles.run.runHandler(
+    new TestRunRequest([second.parent.parent], [second.parent]), source.token);
+  assert.deepStrictEqual(ran.splice(0).sort(), everything.slice(0, 2));
+  // Only the tests that failed last time, of which one shares its name with a passed test
+  await vscode.commands.executeCommand('robotDebug.runFailed');
+  assert.ok(ran.includes(everything[1]) && ran.includes(everything[3]));
+  assert.ok(!ran.includes(everything[0]) && !ran.includes(everything[2]));
 
   // Failures are located where they happened
   const { createFailure } = require(path.join(extension.extensionPath, 'src', 'testExplorer'));

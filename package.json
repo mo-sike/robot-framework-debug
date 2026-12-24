@@ -2,7 +2,7 @@
   "name": "robot-framework-debug",
   "displayName": "Robot Framework Runner & Debugger",
   "description": "Run and debug Robot Framework .robot test files: run button, breakpoints, step into keywords and Python code, variables, and pause on failure.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "mo-sike",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/mo-sike/robot-framework-debug.git" },
@@ -99,7 +99,7 @@
               },
               "useInitFiles": {
                 "type": "boolean",
-                "description": "When running one file, also run the suite setup and teardown of __init__.robot files in its parent folders (Robot Framework 6.1 or newer).",
+                "description": "When running files, also run the suite setup and teardown of __init__.robot files in their parent folders, and run several files as one suite (Robot Framework 6.1 or newer).",
                 "default": true
               }
             }
@@ -124,6 +124,8 @@
       { "command": "robotDebug.runFile", "title": "Run Robot File", "category": "Robot", "icon": "$(play)" },
       { "command": "robotDebug.runFailed", "title": "Rerun Failed Robot Tests", "category": "Robot", "icon": "$(run-errors)" },
       { "command": "robotDebug.runTag", "title": "Run Robot Tests by Tag...", "category": "Robot", "icon": "$(tag)" },
+      { "command": "robotDebug.runFolder", "title": "Run Robot Tests in Folder", "category": "Robot" },
+      { "command": "robotDebug.debugFolder", "title": "Debug Robot Tests in Folder", "category": "Robot" },
       { "command": "robotDebug.openLog", "title": "Open Latest Robot Log", "category": "Robot", "icon": "$(output)" }
     ],
     "menus": {
@@ -131,11 +133,17 @@
         { "command": "robotDebug.runFile", "when": "resourceExtname == .robot", "group": "1_run@1" },
         { "command": "robotDebug.debugFile", "when": "resourceExtname == .robot", "group": "1_run@2" }
       ],
+      "explorer/context": [
+        { "command": "robotDebug.runFolder", "when": "explorerResourceIsFolder && robotDebug.hasTests", "group": "robot@1" },
+        { "command": "robotDebug.debugFolder", "when": "explorerResourceIsFolder && robotDebug.hasTests", "group": "robot@2" }
+      ],
       "view/title": [
         { "command": "robotDebug.runFailed", "when": "view == workbench.view.testing && robotDebug.hasFailedTests", "group": "navigation@50" },
         { "command": "robotDebug.runTag", "when": "view == workbench.view.testing && workspaceFolderCount > 0", "group": "robot@1" }
       ],
       "commandPalette": [
+        { "command": "robotDebug.runFolder", "when": "false" },
+        { "command": "robotDebug.debugFolder", "when": "false" },
         { "command": "robotDebug.runFile", "when": "resourceExtname == .robot" },
         { "command": "robotDebug.debugFile", "when": "resourceExtname == .robot" }
       ]
