@@ -264,6 +264,28 @@ class AdapterTest(unittest.TestCase):
         self.resume()
         self.finish()
 
+    def library_info(self, name, *args):
+        result = subprocess.run(
+            [sys.executable, os.path.join(HERE, "..", "python", "library_info.py")],
+            input=json.dumps({"name": name, "args": args, "searchPath": [
+                os.path.join(HERE, "fixtures", "definitions")]}).encode(),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+        return json.loads(result.stdout.decode())
+
+    def test_library_info(self):
+        path = os.path.join(HERE, "fixtures", "definitions", "Library.py")
+        for name in (path, "Library"):
+            info = self.library_info(name)
+            self.assertEqual(os.path.normcase(info["source"]), os.path.normcase(path))
+            places = {item["name"]: item["line"] for item in info["keywords"]}
+            self.assertEqual(places["Python Keyword"], line_of(path, "def python_keyword"))
+            self.assertIn(places["Renamed In Python"], (line_of(path, "@keyword"),
+                                                        line_of(path, "def other")))
+        # Arguments that cannot be used are left out.
+        self.assertEqual(len(self.library_info("Library", "${unknown}")["keywords"]), 2)
+        self.assertGreater(len(self.library_info("BuiltIn")["keywords"]), 90)
+        self.assertIn("NoSuch", self.library_info("NoSuch")["error"])
+
     def test_console_order(self):
         """Our messages come after Robot's output, and never start with a line break."""
         self.start("*", target=RETRY)

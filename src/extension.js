@@ -3,6 +3,7 @@
 const os = require('os');
 const path = require('path');
 const vscode = require('vscode');
+const { registerDefinitions } = require('./definitions');
 const { variableAt } = require('./parser');
 const { inlineValuesProvider } = require('./inlineValues');
 const { registerLog } = require('./log');
@@ -104,6 +105,7 @@ function activate(context) {
     vscode.commands.registerCommand('robotDebug.debugFile', startFile(false)),
     vscode.commands.registerCommand('robotDebug.runFile', startFile(true)),
   );
+  registerDefinitions(context);
   registerRetry(context);
   return { ...registerTestExplorer(context), log: registerLog(context), inlineValuesProvider };
 }

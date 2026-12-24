@@ -3,7 +3,18 @@
 const SECTION = /^\*+\s*([^*]+?)\s*(\**\s*|\*+.*)$/;
 const TEST_SECTION = /^(test cases?|tasks?)$/i;
 const SETTING_SECTION = /^settings?$/i;
+const KEYWORD_SECTION = /^keywords?$/i;
+const VARIABLE_SECTION = /^variables?$/i;
 const SUITE_TAGS = /^(test|task|force) tags$/i;
+
+/** The section that a line starts, '' for an unknown one, or undefined for other lines. */
+function sectionOf(content) {
+  const header = SECTION.exec(content);
+  return header ? (TEST_SECTION.test(header[1]) ? 'tests'
+    : SETTING_SECTION.test(header[1]) ? 'settings'
+      : KEYWORD_SECTION.test(header[1]) ? 'keywords'
+        : VARIABLE_SECTION.test(header[1]) ? 'variables' : '') : undefined;
+}
 
 /**
  * Find tests and tasks of a file, and the tags it gives to all of them.
@@ -17,10 +28,9 @@ function parseSuite(text, inherited = []) {
   let section = '';
   let tags; // Where tags on a `...` continuation line go
   text.split(/\r?\n/).forEach((content, line) => {
-    const header = SECTION.exec(content);
-    if (header) {
-      section = TEST_SECTION.test(header[1]) ? 'tests'
-        : SETTING_SECTION.test(header[1]) ? 'settings' : '';
+    const header = sectionOf(content);
+    if (header !== undefined) {
+      section = header === 'tests' || header === 'settings' ? header : '';
       tags = undefined;
       return;
     }
@@ -125,4 +135,4 @@ function closing(text, index, open, close) {
   return undefined;
 }
 
-module.exports = { parseSuite, variablesIn, variableAt };
+module.exports = { parseSuite, sectionOf, variablesIn, variableAt };

@@ -215,6 +215,57 @@ exports.run = async () => {
   assert.ok(!broken.isDirty);
   fs.rmSync(folder, { recursive: true, force: true });
 
+  // Go to Definition
+  const definitions = path.join(path.dirname(MAIN), 'definitions');
+  const calls = await vscode.workspace.openTextDocument(path.join(definitions, 'main.robot'));
+  const definition = async (text, within = text, from = calls) => {
+    const offset = from.getText().indexOf(text);
+    assert.ok(offset >= 0, text);
+    const found = await vscode.commands.executeCommand('vscode.executeDefinitionProvider',
+      from.uri, from.positionAt(offset + text.indexOf(within) + 1));
+    return Promise.all(found.map(async ({ targetUri, targetRange }) => {
+      const target = await vscode.workspace.openTextDocument(targetUri);
+      return `${path.basename(targetUri.fsPath)}: ${target.lineAt(targetRange.start.line).text.trim()}`;
+    }));
+  };
+  const actual = [];
+  const expected = [
+    ['Own Keyword    ${local}', 'Own', 'main.robot: Own Keyword'],
+    ['own_keyword    again', 'own', 'main.robot: Own Keyword'],
+    ['Shared Keyword    one', 'Shared', 'shared.resource: Shared Keyword'],
+    ['shared.Shared Keyword', 'Shared Key', 'shared.resource: Shared Keyword'],
+    ['Deep Keyword', 'Deep', 'deep.resource: Deep Keyword'],
+    ['Given user "Aino" logs in', 'user', 'deep.resource: User "${name}" logs in'],
+    ['Python Keyword', 'Python', 'Library.py: def python_keyword(self, value=None):'],
+    ['Renamed In Python', 'Renamed', 'Library.py: def other(self):'],
+    ['Alias.Python Keyword', 'Alias', 'Library.py: def python_keyword(self, value=None):'],
+    ['Run Keyword If    True    Own Keyword', 'Own', 'main.robot: Own Keyword'],
+    ['ELSE    Shared Keyword', 'Shared', 'shared.resource: Shared Keyword'],
+    ['Suite Setup    Shared Keyword', 'Shared', 'shared.resource: Shared Keyword'],
+    ['[Teardown]    Deep Keyword', 'Deep', 'deep.resource: Deep Keyword'],
+    ['${local}    # use', 'local', 'main.robot: ${local} =    Set Variable    1'],
+    ['${local}    # again', 'local', 'main.robot: ${local} =    Set Variable    2'],
+    ['${FROM SUITE}[0]', 'FROM', 'main.robot: ${FROM_SUITE}    value'],
+    ['${from shared.upper()}', 'from', 'shared.resource: ${FROM SHARED}    value'],
+    ['${argument}    # use', 'argument', 'main.robot: [Arguments]    ${argument}=default'],
+    ['${item}    # use', 'item', 'main.robot: FOR    ${item}    IN    a    b'],
+    ['${RESOURCES}/shared.resource', 'shared.', 'shared.resource: *** Settings ***'],
+    ['Library.py    AS', 'Lib', 'Library.py: class Library:'],
+  ];
+  for (const [text, within] of expected) {
+    actual.push([text, within, ...await definition(text, within)]);
+  }
+  assert.deepStrictEqual(actual, expected);
+  const [builtIn] = await definition('Log    ${local}', 'Log');
+  assert.ok(builtIn.startsWith('BuiltIn.py: '), builtIn);
+  assert.deepStrictEqual(await definition('No Such Keyword'), []);
+  assert.deepStrictEqual(await definition('Log    Own Keyword', 'Own'), []); // Only text
+  // Also when edited and not saved
+  const insertion = new vscode.WorkspaceEdit();
+  insertion.insert(calls.uri, new vscode.Position(calls.lineCount, 0), '\nNo Such Keyword\n    Log    x\n');
+  await vscode.workspace.applyEdit(insertion);
+  assert.deepStrictEqual(await definition('No Such Keyword'), ['main.robot: No Such Keyword']);
+
   // Failures are located where they happened
   const { createFailure } = require(path.join(extension.extensionPath, 'src', 'testExplorer'));
   const [test] = include;

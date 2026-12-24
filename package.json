@@ -2,7 +2,7 @@
   "name": "robot-framework-debug",
   "displayName": "Robot Framework Runner & Debugger",
   "description": "Run and debug Robot Framework .robot test files: run button, breakpoints, step into keywords and Python code, variables, and pause on failure.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "mo-sike",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/mo-sike/robot-framework-debug.git" },
