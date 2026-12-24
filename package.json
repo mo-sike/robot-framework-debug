@@ -1,8 +1,8 @@
 {
   "name": "robot-framework-debug",
-  "displayName": "Robot Framework Debug",
-  "description": "Run and debug .robot files: breakpoints, stepping, variables, pause on failure and a keyword console.",
-  "version": "0.2.4",
+  "displayName": "Robot Framework Runner & Debugger",
+  "description": "Run and debug Robot Framework .robot test files: run button, breakpoints, step into keywords and Python code, variables, and pause on failure.",
+  "version": "0.2.5",
   "publisher": "mo-sike",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/mo-sike/robot-framework-debug.git" },
@@ -11,7 +11,10 @@
   "galleryBanner": { "color": "#1e3a8a", "theme": "dark" },
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Debuggers", "Testing", "Programming Languages"],
-  "keywords": ["robot", "robotframework", "debugger", "test"],
+  "keywords": [
+    "robot", "robotframework", "robot framework", "run", "runner", "debug", "debugger",
+    "breakpoint", "test", "test runner", "rpa"
+  ],
   "main": "./src/extension.js",
   "activationEvents": ["workspaceContains:**/*.robot", "onDebugResolve:robot-debug"],
   "capabilities": {

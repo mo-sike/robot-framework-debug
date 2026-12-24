@@ -1,6 +1,6 @@
-# Robot Framework Debug
+# Robot Framework Runner & Debugger
 
-Run and debug `.robot` files in VS Code. No dependencies besides Python and Robot Framework.
+Run and debug Robot Framework `.robot` test files in VS Code. No dependencies besides Python and Robot Framework.
 
 ## Getting started
 
