@@ -10,9 +10,10 @@ const RETRY_AFTER = 15000; // For libraries that could not be loaded
 const cache = new Map();
 
 /**
- * Where the keywords of a library are: { name, source, line, format, keywords }, where a keyword is
- * { name, source, line, doc, args: [{ name, kind, default, named }] }.
- * Undefined if it cannot be imported, which `report` is told about.
+ * Where the keywords of a library are: { name, source, line, format, path, isPartial, keywords },
+ * where a keyword is { name, source, line, doc, args: [{ name, kind, default, named }] }.
+ * Returns { info }, or { error } if it cannot be imported, which `report` is told about. There is
+ * no error either if it is not known whether it can, e.g. when it took too long.
  */
 async function libraryInfo({ python, cwd, searchPath, name, args }, report) {
   const key = JSON.stringify([python, cwd, searchPath, name, args]);
@@ -21,7 +22,18 @@ async function libraryInfo({ python, cwd, searchPath, name, args }, report) {
     entry = { loaded: load(python, cwd, { searchPath, name, args }, report), time: Date.now() };
     cache.set(key, entry);
   }
-  return (await entry.loaded).info;
+  return entry.loaded;
+}
+
+/** Try failed libraries again: they may have been fixed. */
+function forgetFailures() {
+  for (const [key, { loaded }] of cache) {
+    loaded.then(({ info }) => {
+      if (!info && cache.has(key) && cache.get(key).loaded === loaded) {
+        cache.delete(key);
+      }
+    });
+  }
 }
 
 async function isCurrent({ loaded, time }) {
@@ -60,11 +72,14 @@ function load(python, cwd, request, report) {
       try {
         info = JSON.parse(output);
       } catch {
-        info = { error: errors.trim() || 'Python ended without a result.' };
+        report(`Cannot read library ${request.name}: ${
+          errors.trim() || 'Python ended without a result.'}`);
+        resolve({});
+        return;
       }
       if (info.error) {
         report(`Cannot read library ${request.name}: ${info.error}`);
-        resolve({});
+        resolve({ error: info.error });
         return;
       }
       const files = new Set([info.source, ...info.keywords.map(({ source }) => source)]);
@@ -78,4 +93,4 @@ function load(python, cwd, request, report) {
   });
 }
 
-module.exports = { libraryInfo };
+module.exports = { libraryInfo, forgetFailures };

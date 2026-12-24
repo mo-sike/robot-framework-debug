@@ -6,7 +6,7 @@ const {
   PREFIX, readSettings, withResources, keywordTiers, findKeyword,
 } = require('./project');
 const {
-  normalize, parseSource, keywordCells, createdVariables, blockVariables, variableName,
+  normalize, parseSource, keywordCells, hasTemplate, createdVariables, blockVariables, variableName,
 } = require('./source');
 
 const LANGUAGE = 'robotframework';
@@ -82,7 +82,7 @@ async function complete(document, position, report) {
     return simpleItems((block.isKeyword ? KEYWORD_SETTINGS : TEST_SETTINGS).map((name) => `[${name}]`),
       'Property', range(typed.length, ']'));
   }
-  if (block && !block.isKeyword && !cells[0].text.startsWith('[') && hasTemplate(block, main)) {
+  if (block && !block.isKeyword && !cells[0].text.startsWith('[') && hasTemplate(block, main.source)) {
     return undefined; // Data for the template
   }
 
@@ -117,13 +117,6 @@ function simpleItems(labels, kind, range) {
     item.sortText = `5 ${String(index).padStart(3, '0')}`;
     return item;
   });
-}
-
-function hasTemplate(block, { source }) {
-  const own = block.statements.find(({ cells }) => /^\[template\]$/i.test(cells[0].text));
-  const template = own || source.statements.find(({ section, cells }) => section === 'settings'
-    && /^(test|task) template$/i.test(cells[0].text));
-  return Boolean(template && template.cells[1] && template.cells[1].text.toUpperCase() !== 'NONE');
 }
 
 /** Like in the Debug Console: keywords hidden by others are only suggested with their owner. */

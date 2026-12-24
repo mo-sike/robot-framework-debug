@@ -51,6 +51,15 @@ test('parses imports and definitions with their positions', () => {
   assert.deepStrictEqual(source.variables.map(({ text, values }) => [text, values]), [['${V} =', ['1']]]);
 });
 
+test('tells which files are not fully understood', () => {
+  const isClear = (text) => parseSource(text).isClear;
+  assert.ok(isClear('\uFEFF*** Settings ***\n*** Comments ***\n*** Test Cases ***\nA\n    Log    x\n'));
+  assert.ok(!isClear('Language: Finnish\n*** Asetukset ***\n'));
+  assert.ok(!isClear('*** Avainsanat ***\nA\n    Log    x\n'));
+  assert.ok(!isClear('| *** Keywords *** |\n| A | Log | x |\n'));
+  assert.strictEqual(parseSource('\uFEFF*** Keywords ***\nA\n    Log    x\n').blocks.length, 1);
+});
+
 test('matches embedded arguments', () => {
   assert.ok(matchesEmbedded('Select ${animal:cat|dog} from list', 'select cat from_list'));
   assert.ok(matchesEmbedded('Wait ${n:\\d{2}} s (max)', 'Wait 10 s (max)'));

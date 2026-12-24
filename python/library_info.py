@@ -7,6 +7,7 @@ import sys
 def describe(name, args):
     from robot.libdocpkg import LibraryDocumentation
 
+    partial = False
     try:
         library = LibraryDocumentation("::".join([name, *args]))
     except Exception:
@@ -14,8 +15,9 @@ def describe(name, args):
             raise
         # The arguments may use variables that have a value only when tests are run.
         library = LibraryDocumentation(name)
+        partial = True
     return {"name": library.name, "source": path(library.source), "line": library.lineno,
-            "format": library.doc_format,
+            "format": library.doc_format, "path": sys.path, "isPartial": partial,
             "keywords": [{"name": item.name, "source": path(item.source), "line": item.lineno,
                           "args": arguments(item.args), "doc": item.doc}
                          for item in library.keywords]}

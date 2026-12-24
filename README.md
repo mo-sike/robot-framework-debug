@@ -36,6 +36,8 @@ Run and debug Robot Framework `.robot` test files in VS Code. No dependencies be
 - Suggestions while typing in the editor: keywords with their arguments and documentation, named
   arguments, variables and settings. Press Ctrl+Space to see them before typing
 - Hover over a keyword to see its documentation
+- Warnings about keywords that do not exist, and about libraries, resource files and variable files
+  that cannot be found (turn off with `robotDebug.warnings`)
 - Go to Definition (Ctrl+click or F12) for keywords, also those written in Python, and for
   variables and imported files
 
@@ -61,16 +63,21 @@ Also available: `python`, `cwd`, `stopOnEntry`, `showLogMessages`, `enforceTimeo
 
 - Step Into skips installed libraries (such as SeleniumLibrary) unless `justMyCode` is false.
 - Python code run in other threads or processes is not debugged.
-- No linting: mistakes, such as misspelled keywords, are only found by running tests.
-- Suggestions, hover and Go to Definition import the Python libraries of the file, in a separate process. If a library
-  cannot be imported, *Robot Framework Debug* in the Output panel shows why. Of the `robot`
-  options, it uses `--pythonpath` and `--variable` from `robotDebug.args`, but not from launch.json.
+- Warnings do not cover wrong arguments, variables that do not exist, or unused keywords.
+- Keywords are only checked when all libraries and resource files of the file can be read, so that
+  no warning is wrong. Files that use `Import Library` or `Import Resource` are not checked, nor are
+  resource files that no suite in the workspace uses.
+- Opening a `.robot` or `.resource` file imports its Python libraries in a separate process, for
+  warnings, suggestions, hover and Go to Definition. If a library cannot be imported, *Robot
+  Framework Debug* in the Output panel shows why. Of the `robot` options, `--pythonpath` and
+  `--variable` are used, from `robotDebug.args` and launch.json.
 - `[Timeout]` settings are off while debugging, unless `enforceTimeouts` is set.
 - A failure in `TRY` that no `EXCEPT` matches does not pause at the failing keyword.
 - Retry reads only the failed line again. Other edits, new lines above it, and changes to Python
   libraries are used in the next run.
 - With Robot Framework older than 6.1, running files does not use `__init__.robot`.
-- The Testing view, suggestions, hover and Go to Definition need space-separated files with English section headers.
+- The Testing view, warnings, suggestions, hover and Go to Definition need space-separated files
+  with English section headers.
 
 ## Development
 

@@ -7,6 +7,14 @@ const IMPORT = /^(library|resource|variables)$/i;
 const SETTING_KEYWORD = /^((suite|test|task) (setup|teardown|template)|\[(setup|teardown|template)\])$/i;
 // BuiltIn keywords that run the keywords they get as arguments
 const RUNNERS = /^(builtin\.)?(runkeyword.*|waituntilkeywordsucceeds|repeatkeyword)$/;
+// How many arguments these have before the name of the keyword that they run
+const NAME_POSITION = {
+  runkeyword: 0, runkeywordandcontinueonfailure: 0, runkeywordandignoreerror: 0,
+  runkeywordandreturn: 0, runkeywordandreturnstatus: 0, runkeywordandwarnonfailure: 0,
+  runkeywordifalltestspassed: 0, runkeywordifanytestsfailed: 0, runkeywordiftestfailed: 0,
+  runkeywordiftestpassed: 0, runkeywordiftimeoutoccurred: 0, runkeywordandexpecterror: 1,
+  runkeywordandreturnif: 1, runkeywordunless: 1, repeatkeyword: 1, waituntilkeywordsucceeds: 2,
+};
 const SETTERS = /^(builtin\.)?set(local|test|task|suite|global)variable$/;
 
 /** Like Robot: ignores case, spaces and underscores. */
@@ -23,15 +31,20 @@ function cellsOf(content, line) {
 /**
  * Parse a .robot or .resource file. Statements include their `...` continuation lines.
  * Returns { statements: [{ section, block, cells }], blocks, variables, imports }, where a block
- * is a test or keyword: { name, isKeyword, statements }.
+ * is a test or keyword: { name, isKeyword, statements }. `isClear` is false if the file has parts
+ * that are not understood: other languages than English, or cells separated with pipes.
  */
 function parseSource(text) {
-  const result = { statements: [], blocks: [], variables: [], imports: [] };
+  const result = { statements: [], blocks: [], variables: [], imports: [], isClear: true };
   let section = '';
   let block;
   let statement;
-  text.split(/\r?\n/).forEach((content, line) => {
+  text.replace(/^\uFEFF/, '').split(/\r?\n/).forEach((content, line) => {
     const header = sectionOf(content);
+    if (/^(\||language:)/i.test(content)
+      || (header === '' && !/^\*+\s*comments?\b/i.test(content))) {
+      result.isClear = false;
+    }
     if (header !== undefined) {
       section = header;
       block = statement = undefined;
@@ -62,6 +75,8 @@ function parseSource(text) {
       block.statements.push(statement);
     }
   });
+  result.template = result.statements.find(({ section: where, cells }) => where === 'settings'
+    && /^(test|task) template$/i.test(cells[0].text));
   for (const { section: where, cells } of result.statements) {
     if (where === 'variables') {
       result.variables.push({ ...cells[0], values: cells.slice(1).map((cell) => cell.text) });
@@ -83,9 +98,14 @@ function parseImport([setting, name, ...rest]) {
 }
 
 /** Cells of a statement that are, or may be, names of keywords. */
-function keywordCells({ section, block, cells }) {
+function keywordCells(statement) {
+  return callsIn(statement).flatMap(withArguments);
+}
+
+/** Keyword calls of a statement: the cells of a name and its arguments. An inline IF has many. */
+function callsIn({ section, block, cells }) {
   if (section === 'settings' || /^\[/.test(cells[0].text)) {
-    return SETTING_KEYWORD.test(cells[0].text) ? withArguments(cells.slice(1)) : [];
+    return SETTING_KEYWORD.test(cells[0].text) ? [cells.slice(1)] : [];
   }
   if (!block) {
     return [];
@@ -100,14 +120,14 @@ function keywordCells({ section, block, cells }) {
   }
   if (call[0].text !== 'IF') {
     return /^(FOR|WHILE|TRY|EXCEPT|FINALLY|ELSE|ELSE IF|END|RETURN|VAR|GROUP|BREAK|CONTINUE)$/
-      .test(call[0].text) ? [] : withArguments(call);
+      .test(call[0].text) ? [] : [call];
   }
   const found = []; // Inline IF
   let start = 2;
   for (let index = 2; index <= call.length; index++) {
     const text = call[index] && call[index].text;
     if (text === undefined || text === 'ELSE' || text === 'ELSE IF') {
-      found.push(...withArguments(call.slice(start, index)));
+      found.push(call.slice(start, index));
       start = index + (text === 'ELSE' ? 1 : 2);
     }
   }
@@ -116,6 +136,57 @@ function keywordCells({ section, block, cells }) {
 
 function withArguments(call) {
   return call.length && RUNNERS.test(normalize(call[0].text)) ? call : call.slice(0, 1);
+}
+
+/** Cells that certainly are names of keywords, unlike some that `keywordCells` returns. */
+function calledKeywords(statement, source) {
+  const { section, block, cells } = statement;
+  const isSetting = section === 'settings' || cells[0].text.startsWith('[');
+  if (!isSetting && block && !block.isKeyword && hasTemplate(block, source)) {
+    return []; // Data for the template
+  }
+  return callsIn(statement).flatMap(certainKeywords).filter(({ text }) => (
+    // Names with variables are known only when tests are run.
+    !/[$@&%]\{|\u00a0/.test(text) && !/^(none|\\|:.*|\w+=.*)$/i.test(text)));
+}
+
+function certainKeywords(call) {
+  if (!call.length) {
+    return [];
+  }
+  const name = normalize(call[0].text).replace(/^builtin\./, '');
+  const args = call.slice(1);
+  let nested = [];
+  if (name === 'runkeywords') {
+    nested = args.some(({ text }) => text === 'AND')
+      ? splitAt(args, /^AND$/) : args.map((cell) => [cell]);
+  } else if (name === 'runkeywordif') {
+    nested = splitAt(args, /^ELSE( IF)?$/).map((part) => (
+      part.separator === 'ELSE' ? part : part.slice(1)));
+  } else if (name in NAME_POSITION) {
+    nested = [args.slice(NAME_POSITION[name])];
+  }
+  // A list variable may stand for many arguments, and then the positions are not known.
+  return [call[0], ...(args.some(({ text }) => text.startsWith('@{')) ? []
+    : nested.flatMap(certainKeywords))];
+}
+
+function splitAt(cells, separator) {
+  const parts = [[]];
+  for (const cell of cells) {
+    if (separator.test(cell.text)) {
+      parts.push(Object.assign([], { separator: cell.text }));
+    } else {
+      parts[parts.length - 1].push(cell);
+    }
+  }
+  return parts;
+}
+
+function hasTemplate(block, source) {
+  const own = block.statements.find(({ cells }) => /^\[template\]$/i.test(cells[0].text));
+  const template = own || source.template;
+  return Boolean(template && template.cells[1] && template.cells[1].text.toUpperCase() !== 'NONE');
 }
 
 /** Variables that a statement creates: [{ text, line, start, end, shared }]. */
@@ -204,6 +275,6 @@ function matchesEmbedded(name, call) {
 }
 
 module.exports = {
-  normalize, parseSource, keywordCells, createdVariables, blockVariables, describeKeyword,
+  normalize, parseSource, keywordCells, calledKeywords, hasTemplate, createdVariables, blockVariables, describeKeyword,
   variableName, matchesEmbedded,
 };

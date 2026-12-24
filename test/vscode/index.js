@@ -326,6 +326,48 @@ exports.run = async () => {
     calls.positionAt(calls.getText().indexOf('Python Keyword') + 1));
   assert.ok(help.contents[0].value.includes('Python Keyword(value=None)'), help.contents[0].value);
 
+  // Warnings: exactly on the lines marked in the files, and nowhere else
+  const warnings = path.join(path.dirname(MAIN), 'warnings');
+  const warned = {};
+  const resultOf = ({ uri }) => vscode.languages.getDiagnostics(uri)
+    .filter(({ source: from }) => from === 'Robot Framework');
+  const linesOf = (from) => resultOf(from).map(({ range }) => range.start.line + 1)
+    .sort((a, b) => a - b);
+  const marked = (from) => from.getText().split(/\r?\n/)
+    .flatMap((text, index) => (text.endsWith('# wrong') ? [index + 1] : []));
+  for (const name of ['tricky.robot', 'imports.robot', 'parts/helpers.resource',
+    'runtime.robot', 'unused.resource']) {
+    warned[name] = await vscode.workspace.openTextDocument(path.join(warnings, name));
+  }
+  await eventually(() => Object.values(warned).slice(0, 3)
+    .every((from) => linesOf(from).length >= marked(from).length), 'warnings').catch(() => {});
+  await new Promise((resolve) => { setTimeout(resolve, 2000); }); // For any that should not come
+  for (const [name, from] of Object.entries(warned)) {
+    assert.deepStrictEqual(linesOf(from), marked(from), name);
+  }
+  // The other files have only one mistake.
+  const others = [];
+  for (const uri of await vscode.workspace.findFiles('**/*.{robot,resource}', '**/{warnings,definitions}/**')) {
+    others.push(await vscode.workspace.openTextDocument(uri));
+  }
+  assert.ok(others.length > 8);
+  await new Promise((resolve) => { setTimeout(resolve, 3000); });
+  assert.deepStrictEqual(others.flatMap((from) => resultOf(from)
+    .map(({ message }) => `${path.basename(from.fileName)}: ${message}`)),
+  ["retry.robot: No keyword with name 'Lgo' found. Did you mean 'Log'?"]); // Used to test retry
+  const typo = resultOf(warned['tricky.robot']).find(({ message }) => message.includes("'Loog'"));
+  assert.strictEqual(typo.message, "No keyword with name 'Loog' found. Did you mean 'Log'?");
+  assert.strictEqual(warned['tricky.robot'].getText(typo.range), 'Loog');
+  // They go away when the mistake is corrected, and when they are turned off.
+  const correction = new vscode.WorkspaceEdit();
+  correction.replace(warned['tricky.robot'].uri, typo.range, 'Log');
+  await vscode.workspace.applyEdit(correction);
+  await eventually(() => linesOf(warned['tricky.robot']).length
+    === marked(warned['tricky.robot']).length - 1, 'a corrected warning');
+  await vscode.workspace.getConfiguration('robotDebug').update(
+    'warnings', false, vscode.ConfigurationTarget.Global);
+  await eventually(() => !linesOf(warned['tricky.robot']).length, 'warnings to be turned off');
+
   // Failures are located where they happened
   const { createFailure } = require(path.join(extension.extensionPath, 'src', 'testExplorer'));
   const [test] = include;

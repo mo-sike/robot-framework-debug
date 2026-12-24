@@ -2,7 +2,7 @@
   "name": "robot-framework-debug",
   "displayName": "Robot Framework Runner & Debugger",
   "description": "Run and debug Robot Framework .robot test files: run button, breakpoints, step into keywords and Python code, variables, and pause on failure.",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "publisher": "mo-sike",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/mo-sike/robot-framework-debug.git" },
@@ -163,6 +163,12 @@
           "default": "",
           "scope": "machine-overridable",
           "description": "Python interpreter that has Robot Framework installed. When empty: the interpreter selected in the Python extension, then .venv or venv in the workspace, then python on PATH."
+        },
+        "robotDebug.warnings": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Warn about keywords that do not exist and imports that cannot be found."
         },
         "robotDebug.args": {
           "type": "array",

@@ -8,31 +8,46 @@ const { libraryInfo } = require('./libraries');
 const { findPython } = require('./python');
 const { normalize, parseSource, variableName, matchesEmbedded, describeKeyword } = require('./source');
 
+const BUILT_IN = { name: { text: 'BuiltIn' }, args: [] };
 const PREFIX = /^(given|when|then|and|but) +/i;
 const parsed = new Map(); // file -> { stamp, source }
+const installed = new Map(); // working directory -> folders where Python searches
 
 /** What `robot` would get from the workspace: its working directory and some of its options. */
 function readSettings(uri) {
   const folder = vscode.workspace.getWorkspaceFolder(uri);
   const cwd = folder ? folder.uri.fsPath : path.dirname(uri.fsPath);
-  const args = vscode.workspace.getConfiguration('robotDebug', uri).get('args') || [];
+  const args = [...vscode.workspace.getConfiguration('robotDebug', uri).get('args') || []];
   const searchPath = [];
+  // The options of launch.json, too: it is not known which configuration will be used.
+  for (const launch of vscode.workspace.getConfiguration('launch', uri).get('configurations') || []) {
+    if (launch.type === 'robot-debug') {
+      args.push(...(Array.isArray(launch.args) ? launch.args : []));
+      searchPath.push(...String((launch.env || {}).PYTHONPATH || '').split(path.delimiter)
+        .filter(Boolean).map((item) => path.resolve(cwd, item.replace(/\$\{workspaceFolder\}/g, cwd))));
+    }
+  }
   const variables = new Map();
+  let hasArgumentFile = false;
   args.forEach((arg, index) => {
     const [, option, inline] = /^(--?\w+)(?:=(.*))?$/s.exec(arg) || [];
-    const value = inline === undefined ? args[index + 1] : inline;
-    if (value === undefined) {
+    let value = inline === undefined ? args[index + 1] : inline;
+    if (!option || value === undefined) {
       return;
     }
+    value = value.replace(/\$\{workspaceFolder\}/g, cwd);
+    hasArgumentFile ||= option === '-A' || /^--argumentfile$/i.test(option);
     if (option === '-P' || /^--pythonpath$/i.test(option)) {
       // Several folders may be given, but `C:\lib` is one.
       searchPath.push(...value.split(/;|:(?![\\/])/).map((item) => path.resolve(cwd, item)));
     } else if (option === '-v' || /^--variable$/i.test(option)) {
       const [name, ...rest] = value.split(':');
-      variables.set(normalize(name), rest.join(':'));
+      if (!variables.has(normalize(name))) {
+        variables.set(normalize(name), rest.join(':'));
+      }
     }
   });
-  return { folder, cwd, searchPath, variables };
+  return { folder, cwd, searchPath, variables, hasArgumentFile, installed: installed.get(cwd) || [] };
 }
 
 function readSource(file) {
@@ -71,6 +86,9 @@ function withResources(main, settings) {
 
 /** Replaces variables that are known without running anything. Undefined if some are not. */
 function replaceVariables(text, item, main, settings, depth = 0) {
+  if (!/[$%]\{/.test(text)) {
+    return text;
+  }
   const fixed = {
     curdir: path.dirname(item.file), execdir: settings.cwd, tempdir: os.tmpdir(),
     '/': path.sep, ':': path.delimiter, space: ' ', empty: '',
@@ -111,20 +129,71 @@ function findFile(text, item, main, settings) {
   }
   const name = replaced.replace(/\\\\/g, '\\');
   const environment = (process.env.PYTHONPATH || '').split(path.delimiter).filter(Boolean);
-  return [path.dirname(item.file), ...settings.searchPath, settings.cwd, ...environment]
+  return [path.dirname(item.file), ...settings.searchPath, settings.cwd, ...environment,
+    ...settings.installed]
     .map((folder) => path.resolve(folder, name))
     .find((file) => fs.existsSync(file));
 }
 
-async function readLibrary({ name, args }, item, main, settings, report) {
+async function readLibrary(imported, item, main, settings, report) {
+  return (await loadLibrary(imported, item, main, settings, report)).info;
+}
+
+/** Whether Robot Framework can be used. Afterwards the settings tell where Python searches. */
+async function checkRobot(settings, report) {
+  const info = await readLibrary(BUILT_IN, undefined, undefined, settings, report);
+  if (info) {
+    installed.set(settings.cwd, info.path);
+  }
+  return Boolean(info);
+}
+
+/**
+ * Whether all keywords that an import gives are known, and what is wrong with it if that is
+ * certain: { isComplete, message }.
+ */
+async function checkImport(imported, item, main, settings, report) {
+  const { kind, name: { text }, args } = imported;
+  const name = replaceVariables(text, item, main, settings);
+  const isPath = kind === 'resource'
+    || (kind === 'library' ? /\.py$|[\\/]$/i : /\.(py|ya?ml|json)$/i).test(name || '');
+  if (!name) {
+    return { isComplete: kind === 'variables' };
+  }
+  if (isPath && !findFile(text, item, main, settings)) {
+    const label = { resource: 'Resource file', library: 'Library', variables: 'Variable file' }[kind];
+    return {
+      isComplete: kind === 'variables',
+      // The argument file may have more folders to search.
+      message: settings.hasArgumentFile ? undefined : `${label} '${name}' was not found.`,
+    };
+  }
+  if (kind === 'variables') {
+    return { isComplete: true };
+  }
+  if (kind === 'resource') {
+    const file = findFile(text, item, main, settings);
+    return { isComplete: /\.(robot|resource)$/i.test(file) && Boolean(readSource(file)) };
+  }
+  const { info, error } = await loadLibrary(imported, item, main, settings, report);
+  if (info) {
+    return { isComplete: !info.isPartial };
+  }
+  // Some fail only here: when a remote server is not running, or arguments are not known.
+  const isCertain = error && !settings.hasArgumentFile && normalize(name) !== 'remote'
+    && args.every((arg) => replaceVariables(arg, item, main, settings) !== undefined);
+  return { isComplete: false, message: isCertain ? error.split('\n')[0] : undefined };
+}
+
+async function loadLibrary({ name, args }, item, main, settings, report) {
   let library = replaceVariables(name.text, item, main, settings);
   if (!library) {
-    return undefined;
+    return {};
   }
   if (/\.py$|[\\/]$/i.test(library)) {
     library = findFile(name.text, item, main, settings);
     if (!library) {
-      return undefined;
+      return {};
     }
   }
   return libraryInfo({
@@ -167,7 +236,7 @@ function keywordTiers(main, settings, report, limit, onSkipped) {
     () => sources.slice(1).flatMap(inSource),
     () => inLibraries(sources.flatMap((item) => item.source.imports
       .filter(({ kind }) => kind === 'library').map((imported) => ({ imported, item })))),
-    () => inLibraries([{ imported: { name: { text: 'BuiltIn' }, args: [] }, item: main }]),
+    () => inLibraries([{ imported: BUILT_IN, item: main }]),
   ];
 }
 
@@ -198,5 +267,6 @@ async function findKeyword(call, tiers) {
 }
 
 module.exports = {
-  PREFIX, readSettings, withResources, findFile, readLibrary, keywordTiers, findKeyword,
+  PREFIX, readSettings, readSource, withResources, findFile, readLibrary, checkRobot, checkImport,
+  keywordTiers, findKeyword,
 };

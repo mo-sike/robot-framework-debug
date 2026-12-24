@@ -5,6 +5,7 @@ Run with any Python that has Robot Framework installed: python test/test_adapter
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import shutil
@@ -290,6 +291,33 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(len(self.library_info("Library", "${unknown}")["keywords"]), 2)
         self.assertGreater(len(self.library_info("BuiltIn")["keywords"]), 90)
         self.assertIn("NoSuch", self.library_info("NoSuch")["error"])
+
+    def test_warning_fixtures(self):
+        """The lines marked in the fixtures for warnings are those that Robot finds wrong."""
+        folder = os.path.join(HERE, "fixtures", "warnings")
+        marked = []
+        for name in ("tricky.robot", os.path.join("parts", "helpers.resource")):
+            with open(os.path.join(folder, name), encoding="utf-8") as file:
+                marked += [line for line in file if line.rstrip().endswith("# wrong")]
+        # Used keywords only are checked by a dry run.
+        temporary = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, temporary, True)
+        suite = os.path.join(temporary, "all.robot")
+        with open(os.path.join(folder, "tricky.robot"), encoding="utf-8") as file:
+            text = file.read().replace("${CURDIR}", folder.replace(os.sep, "/"))
+        text = text.replace("parts/helpers", folder.replace(os.sep, "/") + "/parts/helpers")
+        text = text.replace("*** Keywords ***",
+                            "Others\n    Own Keyword\n    Broken Helper\n\n*** Keywords ***")
+        with open(suite, "w", encoding="utf-8") as file:
+            file.write(text)
+        result = subprocess.run(
+            [sys.executable, "-m", "robot", "--dryrun", "--output", "NONE", "--log", "NONE",
+             "--report", "NONE", suite], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+        found = set(re.findall(r"No keyword with name '(.+?)' found", result.stdout.decode("utf-8")))
+        found.discard("x")  # A dry run does not expand the list in `...    @{RETRY}    Log    x`.
+        self.assertEqual(len(found), len(marked), found)
+        for name in found:
+            self.assertTrue(any(name in line for line in marked), name)
 
     def test_console_order(self):
         """Our messages come after Robot's output, and never start with a line break."""

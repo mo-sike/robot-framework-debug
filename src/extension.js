@@ -5,6 +5,7 @@ const path = require('path');
 const vscode = require('vscode');
 const { registerCompletion } = require('./completion');
 const { registerDefinitions } = require('./definitions');
+const { registerDiagnostics } = require('./diagnostics');
 const { variableAt } = require('./parser');
 const { inlineValuesProvider } = require('./inlineValues');
 const { registerLog } = require('./log');
@@ -111,6 +112,7 @@ function activate(context) {
   const report = (message) => output.appendLine(message);
   registerDefinitions(context, report);
   registerCompletion(context, report);
+  registerDiagnostics(context, report);
   registerRetry(context);
   return { ...registerTestExplorer(context), log: registerLog(context), inlineValuesProvider };
 }
