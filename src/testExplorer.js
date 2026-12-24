@@ -328,8 +328,9 @@ async function runSession(run, folder, selected, token, noDebug, onResult) {
     }),
     vscode.debug.onDidTerminateDebugSession((session) => isOurs(session) && finished()),
   ];
+  let started;
   try {
-    const started = await vscode.debug.startDebugging(
+    started = await vscode.debug.startDebugging(
       folder,
       {
         type: 'robot-debug',
@@ -352,7 +353,8 @@ async function runSession(run, folder, selected, token, noDebug, onResult) {
     if (token.isCancellationRequested) {
       run.skipped(test);
     } else {
-      run.errored(test, new vscode.TestMessage('The test was not run. See the Debug Console.'));
+      run.errored(test, new vscode.TestMessage(started
+        ? 'The test was not run. See the Debug Console.' : 'The run could not be started.'));
     }
   });
 }

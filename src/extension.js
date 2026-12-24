@@ -8,6 +8,7 @@ const { inlineValuesProvider } = require('./inlineValues');
 const { registerLog } = require('./log');
 const { findPython } = require('./python');
 const { registerRetry } = require('./retry');
+const { findMissingRobot, offerSetup } = require('./setup');
 const { registerTestExplorer } = require('./testExplorer');
 
 const TYPE = 'robot-debug';
@@ -30,7 +31,7 @@ const configurationProvider = {
     return config;
   },
 
-  resolveDebugConfigurationWithSubstitutedVariables(folder, config) {
+  async resolveDebugConfigurationWithSubstitutedVariables(folder, config) {
     const targets = [config.target || []].flat();
     if (!targets.length) {
       vscode.window.showErrorMessage('Set "target" to the .robot file or folder to run.');
@@ -47,6 +48,13 @@ const configurationProvider = {
       : path.isAbsolute(targets[0]) ? path.dirname(targets[0]) : os.homedir();
     const common = vscode.workspace.getConfiguration('robotDebug', folder).get('args') || [];
     config.args = [...common, ...(config.args || [])];
+    const missing = await findMissingRobot(await findPython(config.python, folder), config);
+    if (missing) {
+      offerSetup(missing, folder, Boolean(config.python)).catch((error) => {
+        console.error('Robot Framework Debug: setup failed', error);
+      });
+      return undefined;
+    }
     return config;
   },
 };

@@ -4,7 +4,8 @@ Run and debug Robot Framework `.robot` test files in VS Code. No dependencies be
 
 ## Getting started
 
-1. Have Robot Framework 5.0 or newer installed: `python -m pip install robotframework`
+1. Have Python installed. If it has no Robot Framework (5.0 or newer), the extension offers to
+   install it when you start a test
 2. Open a folder with `.robot` files. If the wrong Python is used, set `robotDebug.python`.
 3. Click beside a line number to add a breakpoint, then press **F5**. You can also use the
    icons beside each test, or the run button in the editor title.
@@ -69,13 +70,14 @@ Also available: `python`, `cwd`, `stopOnEntry`, `showLogMessages`, `enforceTimeo
 
 ```
 python test/test_adapter.py
-node --test test/parser.test.js
+node --test test/parser.test.js test/setup.test.js
 npx @vscode/vsce package --no-dependencies
 ```
 
 `test/vscode/index.js` runs inside VS Code: start `Code --extensionDevelopmentPath=<this folder>
 --extensionTestsPath=<this folder>/test/vscode/index.js --user-data-dir <temp> test/fixtures` with
-`ROBOT_DEBUG_TEST_PYTHON` and `ROBOT_DEBUG_TEST_OUTPUT` set.
+`ROBOT_DEBUG_TEST_PYTHON` and `ROBOT_DEBUG_TEST_OUTPUT` set. Set `ROBOT_DEBUG_TEST_BARE_PYTHON` to
+a new virtual environment to also test installing Robot Framework.
 
 ## License
 

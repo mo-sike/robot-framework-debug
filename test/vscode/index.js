@@ -33,6 +33,22 @@ exports.run = async () => {
   await vscode.workspace.getConfiguration('robotDebug').update(
     'args', ['--outputdir', process.env.ROBOT_DEBUG_TEST_OUTPUT], vscode.ConfigurationTarget.Global);
 
+  // A Python without Robot Framework: nothing starts, and it can be installed (needs a network)
+  const bare = process.env.ROBOT_DEBUG_TEST_BARE_PYTHON;
+  if (bare) {
+    const { findMissingRobot, installRobot } = require(
+      path.join(extension.extensionPath, 'src', 'setup'));
+    const launch = { type: 'robot-debug', request: 'launch', name: 'bare', target: MAIN, python: bare };
+    assert.strictEqual(await vscode.debug.startDebugging(undefined, launch), false);
+    const missing = await findMissingRobot(bare, {});
+    assert.strictEqual(path.normalize(missing).toLowerCase(), path.normalize(bare).toLowerCase());
+    assert.strictEqual(await installRobot(missing), true);
+    assert.strictEqual(await findMissingRobot(bare, {}), undefined);
+    const bareEnded = new Promise((resolve) => { vscode.debug.onDidTerminateDebugSession(resolve); });
+    assert.strictEqual(await vscode.debug.startDebugging(undefined, launch, { noDebug: true }), true);
+    await bareEnded;
+  }
+
   const document = await vscode.workspace.openTextDocument(MAIN);
   await vscode.window.showTextDocument(document);
   assert.strictEqual(document.languageId, 'robotframework');

@@ -34,6 +34,13 @@ NEEDS_PAUSE = {"stackTrace", "scopes", "variables", "setVariable", "evaluate",
                "exceptionInfo", "robotValues", "robotRetry", "continue", "next", "stepIn", "stepOut"}
 
 
+def _command(path):
+    """The path as typed in a shell. PowerShell runs a quoted path only after `&`."""
+    if " " not in path:
+        return path
+    return ('& "%s"' if os.name == "nt" else '"%s"') % path
+
+
 class Adapter:
     def __init__(self):
         self.channel = Channel()
@@ -87,8 +94,8 @@ class Adapter:
         if self.robot_error:
             self.channel.fail(
                 request, "Cannot import Robot Framework with %s (%s). Install it with: "
-                '"%s" -m pip install robotframework, or select another interpreter with the '
-                "robotDebug.python setting." % (sys.executable, self.robot_error, sys.executable),
+                "%s -m pip install robotframework, or select another interpreter with the "
+                "robotDebug.python setting." % (sys.executable, self.robot_error, _command(sys.executable)),
                 show=True)
             return
         if int(self.robot_version.split(".")[0]) < 5:
