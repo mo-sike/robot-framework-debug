@@ -285,6 +285,7 @@ class Debugger:
         body = {"reason": reason, "threadId": 1, "allThreadsStopped": True}
         if text:
             body.update(description="Paused on failure", text=text)
+        self.channel.sync_output()
         self.channel.event("stopped", **body)
         while self.paused:
             request = self.requests.get()

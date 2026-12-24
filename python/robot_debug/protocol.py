@@ -5,6 +5,52 @@ import os
 import sys
 import threading
 
+SYNC = b"\0robot-debug-sync\0"  # Written to a pipe to learn when all before it has been sent
+
+
+class _Stream:
+    """A redirected stdout or stderr. Its output is sent by a thread of its own."""
+
+    def __init__(self, channel, fd, category):
+        self._channel = channel
+        self._category = category
+        self._synced = threading.Event()
+        self._read_end, self._write_end = os.pipe()
+        os.dup2(self._write_end, fd)
+        self._thread = threading.Thread(target=self._pump, daemon=True)
+        self._thread.start()
+
+    def sync(self):
+        """Wait until everything written so far has been sent."""
+        self._synced.clear()
+        os.write(self._write_end, SYNC)
+        self._synced.wait(1)
+
+    def finish(self):
+        os.close(self._write_end)
+        self._thread.join(1)  # A leftover child process may still hold the pipe open.
+
+    def _pump(self):
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        pending = b""
+        while True:
+            data = os.read(self._read_end, 65536)
+            *before, pending = (pending + data).split(SYNC)
+            for part in before:
+                self._send(decoder.decode(part))
+                self._synced.set()
+            # The rest may end with the first bytes of a marker.
+            keep = next((n for n in range(min(len(SYNC) - 1, len(pending)), 0, -1)
+                         if pending.endswith(SYNC[:n])), 0) if data else 0
+            ready, pending = pending[:len(pending) - keep], pending[len(pending) - keep:]
+            self._send(decoder.decode(ready, final=not data))
+            if not data:
+                return
+
+    def _send(self, text):
+        if text:
+            self._channel.event("output", category=self._category, output=text)
+
 
 class Channel:
     def __init__(self):
@@ -14,31 +60,14 @@ class Channel:
         self._out = os.fdopen(os.dup(1), "wb")
         self._lock = threading.Lock()
         self._seq = 0
-        self._mid_line = False
+        self._unfinished = None  # Category of the last output, if it did not end its line
         devnull = os.open(os.devnull, os.O_RDONLY)
         os.dup2(devnull, 0)
         os.close(devnull)
-        self._pumps = [self._redirect(1, "stdout"), self._redirect(2, "stderr")]
+        self._sync_lock = threading.Lock()
+        self._streams = [_Stream(self, 1, "stdout"), _Stream(self, 2, "stderr")]
         for stream in (sys.stdout, sys.stderr):
             stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
-
-    def _redirect(self, fd, category):
-        read_end, write_end = os.pipe()
-        os.dup2(write_end, fd)
-        os.close(write_end)
-        thread = threading.Thread(target=self._pump, args=(read_end, category), daemon=True)
-        thread.start()
-        return thread
-
-    def _pump(self, fd, category):
-        decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        while True:
-            data = os.read(fd, 65536)
-            text = decoder.decode(data, final=not data)
-            if text:
-                self.event("output", category=category, output=text)
-            if not data:
-                return
 
     def finish_output(self):
         """Close the redirected streams and wait for buffered output to be sent."""
@@ -47,8 +76,21 @@ class Channel:
         devnull = os.open(os.devnull, os.O_WRONLY)
         os.dup2(devnull, 1)
         os.dup2(devnull, 2)
-        for pump in self._pumps:
-            pump.join(1)  # A leftover child process may still hold the pipe open.
+        with self._sync_lock:
+            streams, self._streams = self._streams, []
+        for stream in streams:
+            stream.finish()
+
+    def sync_output(self):
+        """Send what was printed so far, so that what we send next comes after it."""
+        for stream in (sys.__stdout__, sys.__stderr__):
+            try:
+                stream.flush()
+            except (AttributeError, ValueError):
+                pass  # Closed by a library
+        with self._sync_lock:
+            for stream in self._streams:
+                stream.sync()
 
     def read(self):
         """Return the next message, or None when the client has gone away."""
@@ -79,13 +121,16 @@ class Channel:
 
     def event(self, name, /, **body):
         if name == "output":
-            self._mid_line = not body["output"].endswith("\n")
+            self._unfinished = None if body["output"].endswith("\n") else body["category"]
         self._send({"type": "event", "event": name, "body": body})
 
     def print(self, text, category="console", **extra):
-        """Show a line of our own, without appending it to Robot's unfinished line."""
-        start = "\n" if self._mid_line else ""
-        self.event("output", category=category, output=start + text + "\n", **extra)
+        """Show a line of our own, after Robot's output and not on its unfinished line."""
+        self.sync_output()
+        if self._unfinished:
+            # Separate and in the same category: the editor adds it to that line.
+            self.event("output", category=self._unfinished, output="\n")
+        self.event("output", category=category, output=text + "\n", **extra)
 
     def respond(self, request, body=None):
         self._send({

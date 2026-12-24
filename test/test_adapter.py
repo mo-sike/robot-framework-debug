@@ -25,6 +25,7 @@ LIBRARY = os.path.join(HERE, "fixtures", "ShopLibrary.py")
 SHOP = os.path.join(HERE, "fixtures", "shop.robot")
 FAILING = os.path.join(HERE, "fixtures", "failing", "failures.robot")
 SETUP = os.path.join(HERE, "fixtures", "failing", "setup.robot")
+RETRY = os.path.join(HERE, "fixtures", "retry.robot")
 
 
 def line_of(path, text):
@@ -41,6 +42,7 @@ class Client:
         self.responses = queue.Queue()
         self.events = queue.Queue()
         self.output = ""
+        self.printed = []
         self.results = {}
         self.traces = {}
         self.ended = []
@@ -59,6 +61,7 @@ class Client:
                 self.responses.put(message)
             elif message["event"] == "output":
                 self.output += message["body"]["output"]
+                self.printed.append(message["body"])
             elif message["event"] == "robotTestEnded":
                 self.results[message["body"]["name"]] = message["body"]["status"]
                 self.ended.append((os.path.basename(message["body"]["source"]),
@@ -163,6 +166,17 @@ class AdapterTest(unittest.TestCase):
         self.resume()
         self.finish()
         self.assertEqual(self.client.results, {"Simple": "PASS"})
+
+    def test_console_order(self):
+        """Our messages come after Robot's output, and never start with a line break."""
+        self.start("*", target=RETRY)
+        for _ in range(4):
+            self.stopped("exception")
+            text = "".join(("@" if "source" in item else "") + item["output"]
+                           for item in list(self.client.printed))
+            self.assertRegex(text, r"(?m)^%s +\n@(INFO|FAIL)" % self.frames[-1]["name"])
+            self.resume()
+        self.assertNotIn("robot-debug-sync", self.client.output)
 
     def test_step_over_does_not_enter_keyword(self):
         self.start("Simple", [(MAIN, line_of(MAIN, "Add One"))])
