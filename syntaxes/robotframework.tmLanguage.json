@@ -1,0 +1,23 @@
+{
+  "scopeName": "source.robotframework.debug",
+  "patterns": [
+    { "name": "markup.heading.robotframework", "match": "^\\*+[^*\\r\\n]+\\**.*$" },
+    { "include": "#comment" },
+    { "name": "keyword.other.setting.robotframework", "match": "^(Library|Resource|Variables|Documentation|Metadata|Name|Suite Setup|Suite Teardown|Test Setup|Test Teardown|Test Template|Test Timeout|Test Tags|Force Tags|Default Tags|Keyword Tags|Task Setup|Task Teardown|Task Template|Task Timeout|Task Tags)(?=\\s{2}|\\t|$)" },
+    { "name": "entity.name.function.robotframework", "match": "^[^\\s#$@&%*|.](?:[^\\s]| (?! ))*" },
+    { "name": "keyword.other.setting.robotframework", "match": "(?<=\\s)\\[[A-Z][A-Za-z ]+\\](?=\\s|$)" },
+    { "name": "keyword.control.robotframework", "match": "(?<=\\s{2}|\\t)(IF|ELSE IF|ELSE|END|FOR|WHILE|TRY|EXCEPT|FINALLY|RETURN|BREAK|CONTINUE|GROUP|VAR|IN|IN RANGE|IN ENUMERATE|IN ZIP|AND)(?=\\s{2}|\\t|\\s*$)" },
+    { "name": "punctuation.separator.continuation.robotframework", "match": "^\\s*\\.\\.\\.(?=\\s|$)" },
+    { "include": "#variable" },
+    { "name": "constant.character.escape.robotframework", "match": "\\\\." }
+  ],
+  "repository": {
+    "comment": { "name": "comment.line.number-sign.robotframework", "match": "(?:^|(?<=\\s{2}|\\t))#.*$" },
+    "variable": {
+      "name": "variable.other.robotframework",
+      "begin": "[$@&%]\\{",
+      "end": "\\}",
+      "patterns": [{ "include": "#variable" }]
+    }
+  }
+}

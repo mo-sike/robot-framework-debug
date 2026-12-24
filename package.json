@@ -1,0 +1,149 @@
+{
+  "name": "robot-framework-debug",
+  "displayName": "Robot Framework Debug",
+  "description": "Run and debug .robot files: breakpoints, stepping, variables, pause on failure and a keyword console.",
+  "version": "0.2.0",
+  "publisher": "local",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Debuggers", "Testing", "Programming Languages"],
+  "keywords": ["robot", "robotframework", "debugger", "test"],
+  "main": "./src/extension.js",
+  "activationEvents": ["workspaceContains:**/*.robot", "onDebugResolve:robot-debug"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Running and debugging tests executes code from the workspace."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "robotframework",
+        "aliases": ["Robot Framework", "robotframework"],
+        "extensions": [".robot", ".resource"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "robotframework",
+        "scopeName": "source.robotframework.debug",
+        "path": "./syntaxes/robotframework.tmLanguage.json"
+      }
+    ],
+    "breakpoints": [{ "language": "robotframework" }, { "language": "python" }],
+    "debuggers": [
+      {
+        "type": "robot-debug",
+        "label": "Robot Framework Debug",
+        "languages": ["robotframework"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["target"],
+            "properties": {
+              "target": {
+                "type": ["string", "array"],
+                "items": { "type": "string" },
+                "description": "File(s) or folder(s) to run.",
+                "default": "${file}"
+              },
+              "args": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Extra `robot` command line arguments, for example [\"--include\", \"smoke\"].",
+                "default": []
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Working directory.",
+                "default": "${workspaceFolder}"
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": { "type": "string" },
+                "description": "Extra environment variables.",
+                "default": {}
+              },
+              "python": {
+                "type": "string",
+                "description": "Python interpreter that has Robot Framework installed. Overrides robotDebug.python."
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Pause on the first keyword.",
+                "default": false
+              },
+              "showLogMessages": {
+                "type": "boolean",
+                "description": "Show keyword log messages (INFO and above) in the Debug Console.",
+                "default": true
+              },
+              "enforceTimeouts": {
+                "type": "boolean",
+                "description": "Keep test and keyword timeouts active while debugging. Off by default, because they would expire while you are paused.",
+                "default": false
+              },
+              "justMyCode": {
+                "type": "boolean",
+                "description": "Step Into enters only your own Python code. Set to false to also enter installed libraries, such as SeleniumLibrary, and Robot's standard libraries.",
+                "default": true
+              },
+              "useInitFiles": {
+                "type": "boolean",
+                "description": "When running one file, also run the suite setup and teardown of __init__.robot files in its parent folders (Robot Framework 6.1 or newer).",
+                "default": true
+              }
+            }
+          }
+        },
+        "configurationSnippets": [
+          {
+            "label": "Robot Framework: Debug current file",
+            "description": "Debug the .robot file in the active editor",
+            "body": {
+              "name": "Robot: current file",
+              "type": "robot-debug",
+              "request": "launch",
+              "target": "^\"\\${file}\""
+            }
+          }
+        ]
+      }
+    ],
+    "commands": [
+      { "command": "robotDebug.debugFile", "title": "Debug Robot File", "category": "Robot", "icon": "$(debug-alt)" },
+      { "command": "robotDebug.runFile", "title": "Run Robot File", "category": "Robot", "icon": "$(play)" }
+    ],
+    "menus": {
+      "editor/title/run": [
+        { "command": "robotDebug.runFile", "when": "resourceExtname == .robot", "group": "1_run@1" },
+        { "command": "robotDebug.debugFile", "when": "resourceExtname == .robot", "group": "1_run@2" }
+      ],
+      "commandPalette": [
+        { "command": "robotDebug.runFile", "when": "resourceExtname == .robot" },
+        { "command": "robotDebug.debugFile", "when": "resourceExtname == .robot" }
+      ]
+    },
+    "configuration": {
+      "title": "Robot Framework Debug",
+      "properties": {
+        "robotDebug.python": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Python interpreter that has Robot Framework installed. When empty: the interpreter selected in the Python extension, then .venv or venv in the workspace, then python on PATH."
+        },
+        "robotDebug.args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "resource",
+          "markdownDescription": "`robot` arguments used for every run, for example `[\"--outputdir\", \"results\", \"--pythonpath\", \"lib\"]`."
+        }
+      }
+    }
+  }
+}

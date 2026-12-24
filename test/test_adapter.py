@@ -1,0 +1,354 @@
+"""Drives the debug adapter over DAP, like an editor does.
+
+Run with any Python that has Robot Framework installed: python test/test_adapter.py
+"""
+import json
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+from robot.version import VERSION
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LAUNCH = os.path.join(HERE, "..", "python", "launch.py")
+MAIN = os.path.join(HERE, "fixtures", "main.robot")
+COMMON = os.path.join(HERE, "fixtures", "common.resource")
+
+
+LIBRARY = os.path.join(HERE, "fixtures", "ShopLibrary.py")
+SHOP = os.path.join(HERE, "fixtures", "shop.robot")
+
+
+def line_of(path, text):
+    with open(path, encoding="utf-8") as file:
+        return next(n for n, line in enumerate(file, 1) if text in line)
+
+
+class Client:
+    def __init__(self):
+        self.process = subprocess.Popen([sys.executable, LAUNCH], cwd=os.path.dirname(MAIN),
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL)
+        self.seq = 0
+        self.responses = queue.Queue()
+        self.events = queue.Queue()
+        self.output = ""
+        self.results = {}
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        stream = self.process.stdout
+        while True:
+            header = stream.readline()
+            if not header:
+                return
+            stream.readline()
+            message = json.loads(stream.read(int(header.split(b":")[1])))
+            if message["type"] == "response":
+                self.responses.put(message)
+            elif message["event"] == "output":
+                self.output += message["body"]["output"]
+            elif message["event"] == "robotTestEnded":
+                self.results[message["body"]["name"]] = message["body"]["status"]
+            else:
+                self.events.put(message)
+
+    def request(self, command, check=True, **arguments):
+        self.seq += 1
+        data = json.dumps({"seq": self.seq, "type": "request", "command": command,
+                           "arguments": arguments}).encode()
+        self.process.stdin.write(b"Content-Length: %d\r\n\r\n" % len(data) + data)
+        self.process.stdin.flush()
+        response = self.responses.get(timeout=15)
+        assert response["request_seq"] == self.seq, response
+        if check:
+            assert response["success"], response
+            return response["body"]
+        return response
+
+    def wait(self, *names):
+        while True:
+            message = self.events.get(timeout=15)
+            if message["event"] in names:
+                return message["body"]
+            assert message["event"] != "terminated", "Ended early:\n" + self.output
+
+
+class AdapterTest(unittest.TestCase):
+    def start(self, test, breakpoints=(), filters=("uncaught",), **config):
+        self.outputdir = tempfile.mkdtemp()
+        client = self.client = Client()
+        self.addCleanup(client.process.stdout.close)
+        self.addCleanup(client.process.stdin.close)
+        self.addCleanup(client.process.wait)
+        self.addCleanup(client.process.kill)
+        client.request("initialize")
+        client.request("launch", target=config.pop("target", MAIN), args=["--test", test, "-d", self.outputdir],
+                       **config)
+        client.wait("initialized")
+        self.placed = []
+        by_file = {}
+        for path, spec in breakpoints:
+            by_file.setdefault(path, []).append(spec if isinstance(spec, dict) else {"line": spec})
+        for path, specs in by_file.items():
+            self.placed += client.request("setBreakpoints", source={"path": path},
+                                          breakpoints=specs)["breakpoints"]
+        client.request("setExceptionBreakpoints", filters=list(filters))
+        client.request("configurationDone")
+        return client
+
+    def stopped(self, reason=None):
+        body = self.client.wait("stopped")
+        if reason:
+            self.assertEqual(body["reason"], reason)
+        self.frames = self.client.request("stackTrace", threadId=1)["stackFrames"]
+        return self.frames[0]["line"]
+
+    def step(self, command):
+        self.client.request(command, threadId=1)
+        return self.stopped("step")
+
+    def resume(self):
+        self.client.request("continue", threadId=1)
+
+    def finish(self, code=0):
+        self.assertEqual(self.client.wait("exited")["exitCode"], code, self.client.output)
+        self.client.wait("terminated")
+        self.client.request("disconnect")
+        self.client.process.wait(10)
+
+    def evaluate(self, expression, context="watch", **extra):
+        return self.client.request("evaluate", expression=expression, context=context,
+                                   **extra)["result"]
+
+    def variables(self, scope, frame=0):
+        scopes = self.client.request("scopes", frameId=self.frames[frame]["id"])["scopes"]
+        reference = next(s["variablesReference"] for s in scopes if s["name"] == scope)
+        found = self.client.request("variables", variablesReference=reference)["variables"]
+        return reference, {v["name"]: v for v in found}
+
+    def test_step_through_keyword_in_other_file(self):
+        call = line_of(MAIN, "Add One")
+        self.start("Simple", [(MAIN, call + 1)])  # on the `...` continuation line
+        self.assertEqual(self.placed[0]["line"], call)
+        self.assertEqual(self.stopped("breakpoint"), call)
+        self.assertEqual(self.step("stepIn"), line_of(COMMON, "Evaluate"))
+        self.assertEqual([f["name"] for f in self.frames], ["Add One", "Simple"])
+        self.assertEqual(self.frames[0]["source"]["name"], "common.resource")
+        self.assertEqual(self.variables("Local")[1]["${number}"]["value"], "41")
+        caller = self.variables("Local", frame=1)[1]
+        self.assertEqual(caller["${x}"]["value"], "41")
+        self.assertNotIn("${number}", caller)
+        self.assertEqual(self.step("next"), line_of(COMMON, "RETURN"))
+        self.assertEqual(self.step("stepOut"), line_of(MAIN, "Should Be Equal"))
+        self.assertEqual(self.step("next"), line_of(MAIN, "Log    done"))
+        self.resume()
+        self.finish()
+        self.assertEqual(self.client.results, {"Simple": "PASS"})
+
+    def test_step_over_does_not_enter_keyword(self):
+        self.start("Simple", [(MAIN, line_of(MAIN, "Add One"))])
+        self.stopped()
+        self.assertEqual(self.step("next"), line_of(MAIN, "Should Be Equal"))
+        self.resume()
+        self.finish()
+
+    def test_variables_and_evaluation(self):
+        self.start("Simple", [(MAIN, line_of(MAIN, "Should Be Equal"))])
+        self.stopped()
+        reference, local = self.variables("Local")
+        self.assertEqual(local["${result}"]["value"], "42")
+        suite = self.variables("Suite")[1]
+        self.assertEqual(suite["${SUITE VAR}"]["value"], "'from suite'")
+        children = self.client.request(
+            "variables", variablesReference=suite["&{PERSON}"]["variablesReference"])["variables"]
+        self.assertEqual(children[1]["evaluateName"], "${PERSON}[age]")
+        self.assertIn("${TEMPDIR}", self.variables("Global")[1])
+        self.assertEqual(self.evaluate("${PERSON}[age]"), "30")
+        self.assertEqual(self.evaluate("$x + 1"), "42")
+        self.assertEqual(self.evaluate("${x} > 100"), "False")
+        self.assertFalse(self.client.request("evaluate", check=False, expression="${nope}",
+                                             context="hover")["success"])
+        # Keywords in the Debug Console
+        self.assertEqual(self.evaluate("Log    hello ${x}", "repl"), "hello 41")
+        self.assertEqual(self.evaluate("${y} =    Add One    ${1}", "repl"), "2")
+        self.assertEqual(self.evaluate("${y}"), "2")
+        failed = self.client.request("evaluate", check=False, context="repl",
+                                     expression="Fail    console failure")
+        self.assertIn("console failure", failed["message"])
+        # Changing a variable changes the outcome of the test
+        self.client.request("setVariable", variablesReference=reference, name="${result}",
+                            value="${13}")
+        self.resume()
+        self.assertEqual(self.stopped("exception"), line_of(MAIN, "Should Be Equal"))
+        self.resume()
+        self.finish(1)
+
+    def test_condition_hit_count_and_logpoint(self):
+        line = line_of(MAIN, "round")
+        self.start("Loop", [(MAIN, {"line": line, "condition": "${i} == 3"})])
+        self.stopped("breakpoint")
+        self.assertEqual(self.evaluate("${i}"), "3")
+        self.client.request("setBreakpoints", source={"path": MAIN},
+                            breakpoints=[{"line": line, "logMessage": "logpoint ${i}"}])
+        self.resume()
+        self.finish()
+        self.assertIn("logpoint 4", self.client.output)
+        self.start("Loop", [(MAIN, {"line": line, "hitCondition": "2"})])
+        self.stopped("breakpoint")
+        self.assertEqual(self.evaluate("${i}"), "1")
+
+    def test_branch_that_is_not_run(self):
+        self.start("Loop", [(MAIN, line_of(MAIN, "never")), (MAIN, line_of(MAIN, "otherwise"))])
+        self.assertEqual(self.stopped("breakpoint"), line_of(MAIN, "otherwise"))
+        self.resume()
+        self.finish()
+
+    def test_breakpoint_placement(self):
+        self.start("Simple", [(MAIN, line_of(MAIN, "Simple")), (MAIN, line_of(MAIN, "Variables"))])
+        self.assertEqual(self.placed[0]["line"], line_of(MAIN, "Set Variable"))
+        self.assertFalse(self.placed[1]["verified"])
+
+    def test_handled_failures_do_not_stop(self):
+        self.start("Handled Failures")
+        self.finish()
+
+    def test_all_failures_filter(self):
+        self.start("Handled Failures", filters=["all"])
+        self.assertEqual(self.stopped("exception"), line_of(MAIN, "Ignore Error"))
+        self.resume()
+        self.assertEqual(self.stopped("exception"), line_of(MAIN, "Fail    caught"))
+        self.resume()
+        self.finish()
+
+    def test_unhandled_failure_stops_once(self):
+        self.start("Unhandled Failure")
+        self.assertEqual(self.stopped("exception"), line_of(COMMON, "Broken"))
+        info = self.client.request("exceptionInfo", threadId=1)
+        self.assertEqual(info["description"], "Broken on purpose")
+        self.resume()
+        self.finish(1)
+
+    def test_pausing_does_not_trigger_timeouts(self):
+        self.start("Uses Timeout", [(MAIN, line_of(MAIN, "slow human"))])
+        self.stopped()
+        time.sleep(1.5)
+        self.assertEqual(self.step("next"), line_of(MAIN, "nested"))
+        self.resume()
+        self.finish()
+
+    def test_output_does_not_corrupt_protocol(self):
+        self.start("Noisy")
+        self.finish()
+        self.assertIn("ünicode from python", self.client.output)
+        self.assertIn("from child process", self.client.output)
+
+    def test_run_without_debugging(self):
+        self.start("Simple", [(MAIN, line_of(MAIN, "Add One"))], noDebug=True)
+        self.finish()
+
+    def test_stop_on_entry(self):
+        self.start("Simple", stopOnEntry=True)
+        self.assertEqual(self.stopped("step"), line_of(MAIN, "suite setup"))
+        self.assertEqual(self.step("next"), line_of(MAIN, "Set Variable"))
+
+    def test_stop_while_running_writes_reports(self):
+        self.start("Long Running")
+        time.sleep(2)
+        self.client.request("terminate")
+        self.finish(1)
+        self.assertIn("teardown was run", self.client.output)
+        self.assertTrue(os.path.exists(os.path.join(self.outputdir, "log.html")))
+
+    def test_stop_while_paused(self):
+        self.start("Simple", [(MAIN, line_of(MAIN, "Add One"))])
+        self.stopped()
+        self.client.request("terminate")
+        self.finish(1)
+
+    @unittest.skipIf(VERSION < "6.1", "Requires --parseinclude")
+    def test_init_files_of_parent_folders_are_used(self):
+        self.start("*", target=os.path.join(HERE, "fixtures", "nested", "child.robot"))
+        self.finish()
+        self.assertEqual(self.client.results, {"Child": "PASS"})  # not `Sibling`
+        self.assertIn("from init file", self.client.output)
+
+    def start_shop(self, *breakpoints, **config):
+        self.start("*", breakpoints, target=SHOP, **config)
+        return self.stopped("breakpoint")
+
+    def names(self):
+        return [frame["name"] for frame in self.frames]
+
+    def test_step_into_python_keyword_and_back(self):
+        self.start_shop((SHOP, line_of(SHOP, "Total Price    ")))
+        self.assertEqual(self.step("stepIn"), line_of(LIBRARY, "total = 0"))
+        self.assertEqual(self.names(), ["total_price", "Order"])
+        local = self.variables("Locals")[1]
+        self.assertEqual(local["prices"]["value"], "(10, 20)")
+        self.assertEqual(self.step("next"), line_of(LIBRARY, "for price in"))
+        self.assertEqual(self.step("next"), line_of(LIBRARY, "total += "))
+        self.assertEqual(self.evaluate("price * 2"), "20")
+        self.assertEqual(self.step("stepIn"), line_of(LIBRARY, "taxed ="))
+        self.assertEqual(self.names(), ["_with_tax", "total_price", "Order"])
+        self.assertEqual(self.step("next"), line_of(LIBRARY, "return taxed"))
+        self.step("next")
+        self.assertEqual(self.names(), ["total_price", "Order"])
+        self.assertEqual(self.step("stepOut"), line_of(SHOP, "Should Be Equal"))
+        self.assertEqual(self.names(), ["Order"])
+        self.resume()
+        self.finish()
+
+    def test_step_over_python_keyword(self):
+        self.start_shop((SHOP, line_of(SHOP, "Total Price    ")))
+        self.assertEqual(self.step("next"), line_of(SHOP, "Should Be Equal"))
+        self.resume()
+        self.finish()
+
+    def test_step_into_builtin_goes_to_next_keyword(self):
+        self.start_shop((SHOP, line_of(SHOP, "Should Be Equal")))
+        self.assertEqual(self.step("stepIn"), line_of(SHOP, "Checkout"))
+        self.assertEqual(self.step("stepIn"), line_of(LIBRARY, "BuiltIn().run_keyword"))
+
+    def test_python_breakpoint_condition_and_console(self):
+        line = line_of(LIBRARY, "total += ")
+        self.assertEqual(
+            self.start_shop((LIBRARY, {"line": line, "condition": "price == 20"})), line)
+        self.assertEqual(self.names(), ["total_price", "Order"])
+        self.assertEqual(self.evaluate("len(prices)", "repl"), "2")
+        self.assertEqual(self.evaluate("Log    ${TEST NAME}", "repl",
+                                       frameId=self.frames[1]["id"]), "Order")
+        if sys.version_info >= (3, 13):
+            reference = self.variables("Locals")[0]
+            self.client.request("setVariable", variablesReference=reference, name="total",
+                                value="1000")
+            self.assertEqual(self.evaluate("total"), "1000")
+            self.resume()
+            self.stopped("exception")
+        self.client.request("terminate")
+        self.finish(1)
+
+    def test_python_breakpoint_on_def_and_robot_called_from_python(self):
+        self.start_shop((LIBRARY, line_of(LIBRARY, "def checkout")),
+                        (SHOP, line_of(SHOP, "Log    paid")))
+        self.assertEqual(self.names(), ["checkout", "Order"])
+        self.resume()
+        self.assertEqual(self.stopped("breakpoint"), line_of(SHOP, "Log    paid"))
+        self.assertEqual(self.names(), ["Pay", "checkout", "Order"])
+        self.assertEqual(self.step("stepOut"), line_of(SHOP, "Log    end"))
+        self.resume()
+        self.finish()
+
+    def test_no_orphan_when_editor_disappears(self):
+        self.start("Long Running")
+        self.client.process.stdin.close()
+        self.client.process.wait(10)
+
+
+if __name__ == "__main__":
+    unittest.main()

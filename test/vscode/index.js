@@ -1,0 +1,112 @@
+'use strict';
+// Runs inside VS Code: see "Development" in README.md.
+const assert = require('assert');
+const path = require('path');
+const vscode = require('vscode');
+
+const MAIN = path.join(__dirname, '..', 'fixtures', 'main.robot');
+
+function eventually(check, what) {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const poll = async () => {
+      const value = await check();
+      if (value) {
+        resolve(value);
+      } else if (Date.now() - started > 15000) {
+        reject(new Error(`Timed out waiting for ${what}`));
+      } else {
+        setTimeout(poll, 100);
+      }
+    };
+    poll();
+  });
+}
+
+exports.run = async () => {
+  const extension = vscode.extensions.getExtension('local.robot-framework-debug');
+  const { controller, profiles, ready } = await extension.activate();
+  await vscode.workspace.getConfiguration('robotDebug').update(
+    'python', process.env.ROBOT_DEBUG_TEST_PYTHON, vscode.ConfigurationTarget.Global);
+  await vscode.workspace.getConfiguration('robotDebug').update(
+    'args', ['--outputdir', process.env.ROBOT_DEBUG_TEST_OUTPUT], vscode.ConfigurationTarget.Global);
+
+  const document = await vscode.workspace.openTextDocument(MAIN);
+  await vscode.window.showTextDocument(document);
+  assert.strictEqual(document.languageId, 'robotframework');
+  const line = document.getText().split(/\r?\n/).findIndex((text) => text.includes('Add One'));
+
+  // Debug the active file: breakpoint, position, evaluation, stepping into a resource file
+  vscode.debug.addBreakpoints([new vscode.SourceBreakpoint(
+    new vscode.Location(document.uri, new vscode.Position(line, 0)))]);
+  await vscode.commands.executeCommand('robotDebug.debugFile');
+  const frame = await eventually(
+    () => vscode.debug.activeStackItem && vscode.debug.activeStackItem.frameId, 'the breakpoint');
+  assert.strictEqual(vscode.window.activeTextEditor.selection.active.line, line);
+  const session = vscode.debug.activeDebugSession;
+  const value = await session.customRequest('evaluate',
+    { expression: '${x}', frameId: frame, context: 'hover' });
+  assert.strictEqual(value.result, '41');
+  await vscode.commands.executeCommand('workbench.action.debug.stepInto');
+  await eventually(() => vscode.window.activeTextEditor
+    && vscode.window.activeTextEditor.document.fileName.endsWith('common.resource'), 'step into');
+  const ended = new Promise((resolve) => { vscode.debug.onDidTerminateDebugSession(resolve); });
+  await vscode.commands.executeCommand('workbench.action.debug.stop');
+  await ended;
+  vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
+
+  // Run button, F5, breakpoint, Step Over, then Step Into a keyword written in Python
+  const shop = await vscode.workspace.openTextDocument(path.join(path.dirname(MAIN), 'shop.robot'));
+  await vscode.window.showTextDocument(shop);
+  const outcome = {};
+  const listener = vscode.debug.onDidReceiveDebugSessionCustomEvent(({ event, body }) => {
+    if (event === 'robotTestEnded') {
+      outcome[body.name] = body.status;
+    }
+  });
+  const ranToEnd = new Promise((resolve) => { vscode.debug.onDidTerminateDebugSession(resolve); });
+  await vscode.commands.executeCommand('robotDebug.runFile', shop.uri);
+  await ranToEnd;
+  assert.deepStrictEqual(outcome, { Order: 'PASS' });
+  listener.dispose();
+
+  const at = (file, text) => eventually(() => {
+    const editor = vscode.window.activeTextEditor;
+    return vscode.debug.activeStackItem && editor && editor.document.fileName.endsWith(file)
+      && editor.document.lineAt(editor.selection.active.line).text.includes(text);
+  }, `${file}: ${text}`);
+  const lineOf = (text) => shop.getText().split(/\r?\n/).findIndex((item) => item.includes(text));
+  await vscode.window.showTextDocument(shop);
+  vscode.debug.addBreakpoints([new vscode.SourceBreakpoint(
+    new vscode.Location(shop.uri, new vscode.Position(lineOf('Should Be Equal'), 0)))]);
+  await vscode.commands.executeCommand('workbench.action.debug.start'); // F5, no launch.json
+  await at('shop.robot', 'Should Be Equal');
+  await vscode.commands.executeCommand('workbench.action.debug.stepOver');
+  await at('shop.robot', 'Checkout');
+  await vscode.commands.executeCommand('workbench.action.debug.stepInto');
+  await at('ShopLibrary.py', 'run_keyword');
+  const shopEnded = new Promise((resolve) => { vscode.debug.onDidTerminateDebugSession(resolve); });
+  await vscode.commands.executeCommand('workbench.action.debug.continue');
+  await shopEnded;
+  vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
+
+  // Run selected tests through the Testing view
+  await ready;
+  const file = controller.items.get(document.uri.toString());
+  assert.ok(file, 'main.robot is listed');
+  const results = {};
+  vscode.debug.onDidReceiveDebugSessionCustomEvent(({ event, body }) => {
+    if (event === 'robotTestEnded') {
+      results[body.name] = body.status;
+    }
+  });
+  const include = [];
+  file.children.forEach((item) => {
+    if (['Simple', 'Unhandled Failure'].includes(item.label)) {
+      include.push(item);
+    }
+  });
+  const source = new vscode.CancellationTokenSource();
+  await profiles.run.runHandler(new vscode.TestRunRequest(include), source.token);
+  assert.deepStrictEqual(results, { Simple: 'PASS', 'Unhandled Failure': 'FAIL' });
+};

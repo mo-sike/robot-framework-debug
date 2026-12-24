@@ -1,0 +1,66 @@
+# Robot Framework Debug
+
+Run and debug `.robot` files in VS Code. No dependencies besides Python and Robot Framework.
+
+## Getting started
+
+1. Have Robot Framework 5.0 or newer installed: `python -m pip install robotframework`
+2. Open a folder with `.robot` files. If the wrong Python is used, set `robotDebug.python`.
+3. Click beside a line number to add a breakpoint, then press **F5**. You can also use the
+   icons beside each test, or the run button in the editor title.
+
+## Features
+
+- Breakpoints in `.robot` and `.resource` files, with conditions (`$count > 3` or
+  `'${name}' == 'x'`), hit counts (`5`, `>=5`, `%5`) and log messages (`now at ${i}`)
+- Step over, into and out of keywords, both user keywords and keywords written in Python
+- Breakpoints in your `.py` library files, in the same debug session
+- Pause, and one call stack across Robot and Python files
+- Local, suite and global variables: inspect, change, watch, and hover in the editor
+- Pauses where a keyword fails, before teardowns run. Failures handled by `TRY/EXCEPT`,
+  `Run Keyword And Ignore Error` and similar are skipped; see *Breakpoints* in the debug view
+- Debug Console runs keywords while paused: `Click    id:submit` or `${x} =    Get Text    id:a`
+- Stop runs teardowns and writes `log.html`; press Stop again to kill the run
+- Testing view with results for each test
+
+## launch.json
+
+Optional. All attributes except `target` can be left out:
+
+```json
+{
+  "name": "Smoke tests",
+  "type": "robot-debug",
+  "request": "launch",
+  "target": "${workspaceFolder}/tests",
+  "args": ["--include", "smoke", "--variable", "BROWSER:firefox"],
+  "env": { "STAGE": "test" }
+}
+```
+
+Also available: `python`, `cwd`, `stopOnEntry`, `showLogMessages`, `enforceTimeouts`,
+`useInitFiles`, `justMyCode`. To pass arguments to every run, use the `robotDebug.args` setting.
+
+## Limitations
+
+- Step Into skips installed libraries (such as SeleniumLibrary) unless `justMyCode` is false.
+- Python code run in other threads or processes is not debugged.
+- No code completion, linting or go to definition.
+- `[Timeout]` settings are off while debugging, unless `enforceTimeouts` is set.
+- A failure in `TRY` that no `EXCEPT` matches does not pause at the failing keyword.
+- The Testing view finds tests in space-separated files with English section headers.
+
+## Development
+
+`python/robot_debug` implements the Debug Adapter Protocol and runs Robot with a listener;
+`src` is the VS Code part. There is no build step: open this folder and press F5.
+
+```
+python test/test_adapter.py
+node --test test/parser.test.js
+npx @vscode/vsce package --no-dependencies --allow-missing-repository --skip-license
+```
+
+`test/vscode/index.js` runs inside VS Code: start `Code --extensionDevelopmentPath=<this folder>
+--extensionTestsPath=<this folder>/test/vscode/index.js --user-data-dir <temp> test/fixtures` with
+`ROBOT_DEBUG_TEST_PYTHON` and `ROBOT_DEBUG_TEST_OUTPUT` set.
