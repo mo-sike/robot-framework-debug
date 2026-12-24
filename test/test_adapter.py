@@ -167,6 +167,103 @@ class AdapterTest(unittest.TestCase):
         self.finish()
         self.assertEqual(self.client.results, {"Simple": "PASS"})
 
+    def complete(self, text, after="", replaced=0, **extra):
+        """Labels, after checking that they replace the end of `text`."""
+        *_, last = lines = text.split("\n")
+        units = [len(part.encode("utf-16-le")) // 2 for part in (text, last)]
+        self.targets = self.client.request("completions", text=text + after, line=len(lines),
+                                           column=units[1] + 1, **extra)["targets"]
+        for target in self.targets:
+            self.assertEqual(target["start"] + target["length"], units[0] + replaced)
+        return [target["label"] for target in self.targets]
+
+    def test_keyword_completion(self):
+        self.start("Simple", [(MAIN, line_of(MAIN, "Should Be Equal"))])
+        self.assertEqual(self.client.request("completions", text="Lo", column=3)["targets"], [])
+        self.stopped()
+        everything = self.complete("")
+        self.assertEqual(everything[:2], ["Add One", "Failing Keyword"])  # Of the user first
+        self.assertIn("Log To Console", everything)
+        self.assertNotIn("None Shall Pass", everything)
+        self.assertEqual(self.complete("add o")[0], "Add One")
+        self.assertEqual(self.targets[0]["length"], 5)
+        self.assertEqual(self.targets[0]["detail"], "common  (number)")
+        self.assertEqual(self.complete("log")[0], "Log")
+        self.assertIn("Log To Console", self.complete("to_con"))
+        self.assertEqual(self.complete("${y} =    \U0001f600"), [])
+        self.assertEqual(self.complete("${y} =    add")[0], "Add One")
+        self.assertEqual(self.complete("Log    x\n  add")[0], "Add One")
+        self.assertEqual(self.complete("builtin.log to")[0], "BuiltIn.Log To Console")
+        self.assertEqual(self.complete("common.")[0], "common.Add One")
+        self.assertEqual(self.complete("No such thing"), [])
+        # Arguments
+        self.assertIn("level=", self.complete("Log    hello    "))
+        self.assertEqual(self.complete("Log    hello    lev"), ["level="])
+        self.assertNotIn("level=", self.complete("Log    hello    level=INFO    "))
+        self.assertEqual(self.complete("Log    add"), [])
+        self.assertIn("Add One", self.complete("Run Keyword    add"))
+        self.resume()
+        self.finish()
+
+    def test_variable_completion(self):
+        self.start("Simple", [(MAIN, line_of(MAIN, "Should Be Equal")),
+                              (COMMON, line_of(COMMON, "RETURN"))])
+        self.stopped()
+        inner = self.frames
+        self.assertIn("${sum}", self.complete("Log    ${su"))
+        self.assertNotIn("${result}", self.complete("$"))
+        # In an outer frame: its variables, but no keywords, as they cannot be run there
+        outer = {"frameId": inner[1]["id"]}
+        self.assertNotIn("${sum}", self.complete("$", **outer))
+        self.assertIn("${x}", self.complete("$", **outer))
+        self.assertEqual(self.complete("log", **outer), [])
+        self.resume()
+        self.stopped()
+        self.assertEqual(self.complete("Log    ${resu"), ["${result}"])
+        self.assertNotIn("text", self.targets[0])
+        self.assertEqual(self.targets[0]["detail"], "int")
+        names = self.complete("$")
+        expected = ["${result}", "${x}", "${PERSON}", "${SUITE VAR}", "${/}"]
+        self.assertEqual([name for name in names if name in expected], expected)
+        self.assertEqual(self.complete("Log    ${resu", after="}"), ["${result}"])
+        self.assertEqual(self.targets[0]["text"], "${result")
+        self.assertEqual(self.complete("$resu"), ["${result}"])
+        self.assertEqual(self.complete("Log    a ${x} ${perso"), ["${PERSON}"])
+        self.assertEqual(self.complete("Log Many    &{pers"), ["&{PERSON}"])
+        self.assertNotIn("&{x}", self.complete("Log Many    &{"))
+        self.assertIn("@{PERSON}", self.complete("Log Many    @{"))
+        self.assertIn("%{PATH}", [label.upper() for label in self.complete("Log    %{pat")])
+        self.assertEqual(self.complete("Log    \\${resu"), [])
+        self.resume()
+        self.finish()
+
+    def test_completion_replaces_added_brace(self):
+        self.start("Simple", [(MAIN, line_of(MAIN, "Should Be Equal"))], replacesAfterCursor=True)
+        self.stopped()
+        self.assertEqual(self.complete("Log    ${resu", "}    x", replaced=1), ["${result}"])
+        self.assertNotIn("text", self.targets[0])
+        self.assertEqual(self.complete("Log    ${resu", "    x}"), ["${result}"])
+        self.assertEqual(self.complete("should be equal as i"), ["Should Be Equal As Integers"])
+        self.assertTrue(self.targets[0]["detail"].startswith("BuiltIn  (first, second, msg=None"),
+                        self.targets)
+        self.resume()
+        self.finish()
+
+    def test_python_completion(self):
+        self.start_shop((LIBRARY, line_of(LIBRARY, "total +=")))
+        self.assertEqual(self.complete("pri"), ["price", "prices", "print"])
+        self.assertEqual(self.targets[0]["detail"], "int")
+        self.assertIn("total_price", self.complete("x = [total"))
+        self.assertIn("count", self.complete("print(prices."))
+        self.assertEqual(self.complete("price.bit_l"), ["bit_length"])
+        self.assertEqual(self.targets[0]["length"], 5)
+        self.assertIn("run_keyword", self.complete("BuiltIn.run"))
+        self.assertEqual(self.complete("price.nope."), [])
+        self.assertEqual(self.complete("total_price(1)."), [])
+        self.client.request("setBreakpoints", source={"path": LIBRARY}, breakpoints=[])
+        self.resume()
+        self.finish()
+
     def test_console_order(self):
         """Our messages come after Robot's output, and never start with a line break."""
         self.start("*", target=RETRY)

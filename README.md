@@ -22,7 +22,8 @@ Run and debug Robot Framework `.robot` test files in VS Code. No dependencies be
   `Run Keyword And Ignore Error` and similar are skipped; see *Breakpoints* in the debug view
 - Fix and retry: when paused on a failed keyword, edit its line and click *Retry Failed Keyword*
   in the debug toolbar. If it passes, the test goes on. `log.html` shows both attempts and a warning
-- Debug Console runs keywords while paused: `Click    id:submit` or `${x} =    Get Text    id:a`
+- Debug Console runs keywords while paused: `Click    id:submit` or `${x} =    Get Text    id:a`.
+  It suggests keywords, named arguments and variables as you type: Tab accepts, Enter runs the line
 - Stop runs teardowns and writes `log.html`; press Stop again to kill the run
 - Variable values shown beside the code while paused (turn off with `debug.inlineValues`)
 - Run or debug a folder from the Testing view, or by right-clicking it in the Explorer. It runs
@@ -55,7 +56,7 @@ Also available: `python`, `cwd`, `stopOnEntry`, `showLogMessages`, `enforceTimeo
 
 - Step Into skips installed libraries (such as SeleniumLibrary) unless `justMyCode` is false.
 - Python code run in other threads or processes is not debugged.
-- No code completion, linting or go to definition.
+- No code completion in the editor, linting or go to definition.
 - `[Timeout]` settings are off while debugging, unless `enforceTimeouts` is set.
 - A failure in `TRY` that no `EXCEPT` matches does not pause at the failing keyword.
 - Retry reads only the failed line again. Other edits, new lines above it, and changes to Python

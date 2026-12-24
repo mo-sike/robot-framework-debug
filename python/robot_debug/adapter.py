@@ -22,6 +22,9 @@ CAPABILITIES = {
     "supportsSetVariable": True,
     "supportsExceptionInfoRequest": True,
     "supportsTerminateRequest": True,
+    "supportsCompletionsRequest": True,
+    # Space, because names of keywords have spaces
+    "completionTriggerCharacters": ["$", "@", "&", "%", "{", ".", " "],
     "exceptionBreakpointFilters": [
         {"filter": "uncaught", "label": "Failed Keywords (Uncaught)", "default": True,
          "description": "Pause when a keyword fails and the failure is not handled by "
@@ -31,7 +34,8 @@ CAPABILITIES = {
     ],
 }
 NEEDS_PAUSE = {"stackTrace", "scopes", "variables", "setVariable", "evaluate",
-               "exceptionInfo", "robotValues", "robotRetry", "continue", "next", "stepIn", "stepOut"}
+               "exceptionInfo", "completions", "robotValues", "robotRetry",
+               "continue", "next", "stepIn", "stepOut"}
 
 
 def _command(path):
@@ -78,6 +82,8 @@ class Adapter:
         if command in NEEDS_PAUSE:
             if self.debugger.paused:
                 self.debugger.requests.put(request)
+            elif command == "completions":
+                self.channel.respond(request, {"targets": []})
             else:
                 self.channel.fail(request, "Execution is not paused.")
             return
@@ -105,6 +111,7 @@ class Adapter:
         self.config = args
         self.debugger.enabled = not args.get("noDebug")
         self.debugger.show_log = args.get("showLogMessages", True)
+        self.debugger.replaces_after_cursor = args.get("replacesAfterCursor", False)
         self.debugger.python.just_my_code = args.get("justMyCode", True)
         if args.get("stopOnEntry"):
             self.debugger.mode = "in"

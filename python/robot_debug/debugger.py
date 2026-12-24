@@ -5,6 +5,7 @@ import re
 import signal
 
 from .breakpoints import Breakpoints
+from .completion import complete
 from .pycode import PythonTracer
 from .retry import Call, EditedFiles
 from .variables import VariableView, render
@@ -59,6 +60,7 @@ class Debugger:
         self.python = PythonTracer(self)
         self.enabled = True
         self.show_log = True
+        self.replaces_after_cursor = False  # When the client accepts a suggestion
         self.paused = False
         self.break_on = {"uncaught"}
         self.mode = "run"  # run, in, over or out; `pause` when a stop is requested
@@ -415,6 +417,16 @@ class Debugger:
                 raise RuntimeError("Keywords can only be run in the topmost stack frame.")
             return self._run_keyword(text)
         return self.view.describe(self._evaluate_expression(text, scope))
+
+    def on_completions(self, args):
+        frame = self.view.frames[(args.get("frameId") or len(self.view.frames)) - 1]
+        # Keywords can only be run in the topmost frame.
+        variables = self._context().variables
+        top = frame.scope is variables.current
+        return {"targets": complete(
+            args["text"], args["column"], args.get("line") or 1, frame,
+            self._context().namespace if top else None,
+            [variables._suite.as_dict(), variables._global.as_dict()], self.replaces_after_cursor)}
 
     def _evaluate_expression(self, expression, scope=None):
         """Same semantics as conditions of Robot's IF: `$x > 1` or `${x} > 1`."""

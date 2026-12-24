@@ -48,6 +48,8 @@ const configurationProvider = {
       : path.isAbsolute(targets[0]) ? path.dirname(targets[0]) : os.homedir();
     const common = vscode.workspace.getConfiguration('robotDebug', folder).get('args') || [];
     config.args = [...common, ...(config.args || [])];
+    const [major, minor] = vscode.version.split('.').map(Number);
+    config.replacesAfterCursor = major > 1 || minor >= 148; // Suggestions in the Debug Console
     const missing = await findMissingRobot(await findPython(config.python, folder), config);
     if (missing) {
       offerSetup(missing, folder, Boolean(config.python)).catch((error) => {
