@@ -1,6 +1,6 @@
 'use strict';
 
-const { sectionOf } = require('./parser');
+const { sectionOf, variablesIn } = require('./parser');
 
 const ASSIGNMENT = /^([$@&]\{.*\})(\[.*\])?\s?=?$/;
 const IMPORT = /^(library|resource|variables)$/i;
@@ -22,11 +22,11 @@ function cellsOf(content, line) {
 
 /**
  * Parse a .robot or .resource file. Statements include their `...` continuation lines.
- * Returns { statements: [{ section, block, cells }], keywords, variables, imports }, where a
- * block is the test or keyword around a statement: { name, isKeyword, statements }.
+ * Returns { statements: [{ section, block, cells }], blocks, variables, imports }, where a block
+ * is a test or keyword: { name, isKeyword, statements }.
  */
 function parseSource(text) {
-  const result = { statements: [], keywords: [], variables: [], imports: [] };
+  const result = { statements: [], blocks: [], variables: [], imports: [] };
   let section = '';
   let block;
   let statement;
@@ -49,9 +49,7 @@ function parseSource(text) {
     }
     if ((section === 'tests' || section === 'keywords') && !/^\s/.test(content)) {
       block = { name: cells[0], isKeyword: section === 'keywords', statements: [] };
-      if (block.isKeyword) {
-        result.keywords.push(cells[0]);
-      }
+      result.blocks.push(block);
       statement = undefined;
       cells = cells.slice(1);
       if (!cells.length) {
@@ -154,6 +152,40 @@ function createdVariables({ block, cells }) {
   return found;
 }
 
+/** Variables of a test or keyword: also those in a name with embedded arguments. */
+function blockVariables({ name, isKeyword, statements }) {
+  const embedded = isKeyword ? variablesIn(name.text.replace(/(\$\{[^:{}]+):(?:[^{}]|\{[^{}]*\})*\}/g,
+    (all, start) => `${start}}`.padEnd(all.length))) : [];
+  return [
+    ...embedded.map(({ name: text, start, end }) => (
+      { text, line: name.line, start: name.start + start, end: name.start + end })),
+    ...statements.flatMap(createdVariables),
+  ];
+}
+
+/** Arguments and documentation of a user keyword, in the form that library_info.py gives. */
+function describeKeyword({ statements }) {
+  const setting = (pattern) => {
+    const found = statements.find(({ cells }) => pattern.test(cells[0].text));
+    return found ? found.cells.slice(1) : [];
+  };
+  const args = [];
+  for (const { text } of setting(/^\[arguments\]$/i)) {
+    const [, kind, name, value] = /^([$@&])\{([^{}]*)\}(?:=(.*))?$/.exec(text) || [];
+    if (name) {
+      args.push({
+        name: name.split(': ')[0], kind: { $: '', '@': '*', '&': '**' }[kind],
+        default: value ?? null, named: kind === '$',
+      });
+    }
+  }
+  const lines = new Map();
+  for (const { text, line } of setting(/^\[documentation\]$/i)) {
+    lines.set(line, lines.has(line) ? `${lines.get(line)} ${text}` : text);
+  }
+  return { args, doc: [...lines.values()].join('\n').replace(/\\n/g, '\n'), format: 'ROBOT' };
+}
+
 /** Name without decoration, e.g. `x` of `${x} =`, `${x: int}`, `$x`, `${x}[0]` or `${x}=default`. */
 function variableName(text) {
   const match = /^\\?[$@&]\{?([^{}]*)/.exec(text);
@@ -172,5 +204,6 @@ function matchesEmbedded(name, call) {
 }
 
 module.exports = {
-  normalize, parseSource, keywordCells, createdVariables, variableName, matchesEmbedded,
+  normalize, parseSource, keywordCells, createdVariables, blockVariables, describeKeyword,
+  variableName, matchesEmbedded,
 };

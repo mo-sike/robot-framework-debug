@@ -33,6 +33,9 @@ Run and debug Robot Framework `.robot` test files in VS Code. No dependencies be
 - Tags: *Run Robot Tests by Tag* in the Command Palette, or type `@robotDebug:smoke` in the
   Testing view's filter
 - Open `log.html` of the latest run from *Robot log* in the status bar
+- Suggestions while typing in the editor: keywords with their arguments and documentation, named
+  arguments, variables and settings. Press Ctrl+Space to see them before typing
+- Hover over a keyword to see its documentation
 - Go to Definition (Ctrl+click or F12) for keywords, also those written in Python, and for
   variables and imported files
 
@@ -58,8 +61,8 @@ Also available: `python`, `cwd`, `stopOnEntry`, `showLogMessages`, `enforceTimeo
 
 - Step Into skips installed libraries (such as SeleniumLibrary) unless `justMyCode` is false.
 - Python code run in other threads or processes is not debugged.
-- No code completion in the editor and no linting.
-- Go to Definition imports the Python libraries of the file, in a separate process. If a library
+- No linting: mistakes, such as misspelled keywords, are only found by running tests.
+- Suggestions, hover and Go to Definition import the Python libraries of the file, in a separate process. If a library
   cannot be imported, *Robot Framework Debug* in the Output panel shows why. Of the `robot`
   options, it uses `--pythonpath` and `--variable` from `robotDebug.args`, but not from launch.json.
 - `[Timeout]` settings are off while debugging, unless `enforceTimeouts` is set.
@@ -67,7 +70,7 @@ Also available: `python`, `cwd`, `stopOnEntry`, `showLogMessages`, `enforceTimeo
 - Retry reads only the failed line again. Other edits, new lines above it, and changes to Python
   libraries are used in the next run.
 - With Robot Framework older than 6.1, running files does not use `__init__.robot`.
-- The Testing view and Go to Definition need space-separated files with English section headers.
+- The Testing view, suggestions, hover and Go to Definition need space-separated files with English section headers.
 
 ## Development
 
@@ -76,7 +79,7 @@ Also available: `python`, `cwd`, `stopOnEntry`, `showLogMessages`, `enforceTimeo
 
 ```
 python test/test_adapter.py
-node --test test/parser.test.js test/setup.test.js test/source.test.js
+node --test test/parser.test.js test/setup.test.js test/source.test.js test/docs.test.js
 npx @vscode/vsce package --no-dependencies
 ```
 

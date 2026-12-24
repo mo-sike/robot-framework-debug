@@ -266,6 +266,66 @@ exports.run = async () => {
   await vscode.workspace.applyEdit(insertion);
   assert.deepStrictEqual(await definition('No Such Keyword'), ['main.robot: No Such Keyword']);
 
+  // Suggestions while typing: `|` is the cursor
+  const EMPTY = new vscode.Position(0, 0);
+  const fresh = calls.getText();
+  const suggest = async (typed, place = '    Log    Own Keyword\n') => {
+    const edit = new vscode.WorkspaceEdit();
+    const at = fresh.indexOf(place);
+    assert.ok(at >= 0, place);
+    const changed = fresh.slice(0, at) + typed.replace('|', '') + '\n' + fresh.slice(at);
+    edit.replace(calls.uri, new vscode.Range(EMPTY, calls.positionAt(1e6)), changed);
+    await vscode.workspace.applyEdit(edit);
+    const cursor = calls.positionAt(at + typed.indexOf('|'));
+    const { items } = await vscode.commands.executeCommand(
+      'vscode.executeCompletionItemProvider', calls.uri, cursor);
+    const kinds = vscode.CompletionItemKind;
+    return items.filter(({ kind }) => kind !== kinds.Text && kind !== kinds.Snippet)
+      .map((item) => ({ ...item, label: item.label.label || item.label,
+        replaced: calls.getText(item.range.replacing || item.range) }));
+  };
+  const labels = (items) => items.map(({ label }) => label);
+  const find = (items, name) => {
+    const item = items.find(({ label }) => label === name);
+    assert.ok(item, `${name} in ${labels(items).slice(0, 40)}`);
+    return item;
+  };
+  let items = await suggest('    own key|');
+  assert.strictEqual(find(items, 'Own Keyword').replaced, 'own key');
+  assert.ok(find(items, 'Own Keyword').sortText < find(items, 'Shared Keyword').sortText);
+  assert.ok(find(items, 'Shared Keyword').sortText < find(items, 'Python Keyword').sortText);
+  assert.ok(find(items, 'Python Keyword').sortText < find(items, 'Log').sortText);
+  assert.ok(find(items, 'Python Keyword').documentation.value.includes('Does **something**.'));
+  assert.strictEqual(find(items, 'User "${name}" logs in').insertText.value, 'User "${1:name}" logs in');
+  find(items, 'FOR');
+  assert.strictEqual(find(await suggest('    ${x} =    |'), 'Own Keyword').replaced, '');
+  assert.strictEqual(find(await suggest('    Given user|'), 'User "${name}" logs in').replaced, 'user');
+  find(await suggest('    Alias.py|'), 'Alias.Python Keyword');
+  find(await suggest('    Run Keyword If    True    own|'), 'Own Keyword');
+  find(await suggest('    IF    True    own|'), 'Own Keyword');
+  find(await suggest('    [Setup]    own|'), 'Own Keyword');
+  find(await suggest('Test Setup    sh|', 'Suite Setup'), 'Shared Keyword');
+  assert.deepStrictEqual(labels(await suggest('    Log    own|')), []); // Only text
+  assert.deepStrictEqual(labels(await suggest('    # own|')), []);
+  assert.deepStrictEqual(labels(await suggest('    Own Keyword    |')), ['argument=']);
+  assert.deepStrictEqual(labels(await suggest('    Log    hi\n    ...    lev|')).includes('level='), true);
+  assert.ok(!labels(await suggest('    Log    level=INFO    |')).includes('level='));
+  assert.ok(!labels(await suggest('    Log    mess|')).includes('message='));
+  items = await suggest('    Log    ${|}');
+  assert.strictEqual(find(items, '${local}').replaced, '${}');
+  assert.strictEqual(find(items, '${FROM_SUITE}').detail, 'value');
+  find(items, '${FROM SHARED}');
+  find(items, '${OUTPUT_DIR}');
+  assert.ok(!labels(items).includes('${item}') && !labels(items).includes('${argument}'));
+  assert.strictEqual(find(await suggest('    [Doc|]'), '[Documentation]').replaced, '[Doc]');
+  find(await suggest('Suite T|', 'Suite Setup'), 'Suite Teardown');
+  find(await suggest('*** K|'), '*** Keywords ***');
+
+  // Help on hover
+  const [help] = await vscode.commands.executeCommand('vscode.executeHoverProvider', calls.uri,
+    calls.positionAt(calls.getText().indexOf('Python Keyword') + 1));
+  assert.ok(help.contents[0].value.includes('Python Keyword(value=None)'), help.contents[0].value);
+
   // Failures are located where they happened
   const { createFailure } = require(path.join(extension.extensionPath, 'src', 'testExplorer'));
   const [test] = include;

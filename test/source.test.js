@@ -47,7 +47,7 @@ test('parses imports and definitions with their positions', () => {
   assert.deepStrictEqual([library.kind, library.name.text, library.args, library.alias],
     ['library', 'A.py', ['x', 'y'], 'B']);
   assert.deepStrictEqual(resource.name, { text: 'r.resource', line: 3, start: 12, end: 22 });
-  assert.deepStrictEqual(source.keywords, [{ text: 'One Two', line: 7, start: 0, end: 7 }]);
+  assert.deepStrictEqual(source.blocks.map(({ name }) => name), [{ text: 'One Two', line: 7, start: 0, end: 7 }]);
   assert.deepStrictEqual(source.variables.map(({ text, values }) => [text, values]), [['${V} =', ['1']]]);
 });
 

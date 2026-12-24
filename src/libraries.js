@@ -10,7 +10,8 @@ const RETRY_AFTER = 15000; // For libraries that could not be loaded
 const cache = new Map();
 
 /**
- * Where the keywords of a library are: { name, source, line, keywords: [{ name, source, line }] }.
+ * Where the keywords of a library are: { name, source, line, format, keywords }, where a keyword is
+ * { name, source, line, doc, args: [{ name, kind, default, named }] }.
  * Undefined if it cannot be imported, which `report` is told about.
  */
 async function libraryInfo({ python, cwd, searchPath, name, args }, report) {

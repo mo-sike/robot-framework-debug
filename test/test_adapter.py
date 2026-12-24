@@ -281,6 +281,11 @@ class AdapterTest(unittest.TestCase):
             self.assertEqual(places["Python Keyword"], line_of(path, "def python_keyword"))
             self.assertIn(places["Renamed In Python"], (line_of(path, "@keyword"),
                                                         line_of(path, "def other")))
+        self.assertEqual(info["format"], "ROBOT")
+        described = next(item for item in info["keywords"] if item["name"] == "Python Keyword")
+        self.assertEqual(described["doc"], "Does *something*.")
+        self.assertEqual(described["args"], [
+            {"name": "value", "kind": "", "default": "None", "named": True}])
         # Arguments that cannot be used are left out.
         self.assertEqual(len(self.library_info("Library", "${unknown}")["keywords"]), 2)
         self.assertGreater(len(self.library_info("BuiltIn")["keywords"]), 90)

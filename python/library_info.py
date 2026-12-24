@@ -15,8 +15,18 @@ def describe(name, args):
         # The arguments may use variables that have a value only when tests are run.
         library = LibraryDocumentation(name)
     return {"name": library.name, "source": path(library.source), "line": library.lineno,
-            "keywords": [{"name": item.name, "source": path(item.source), "line": item.lineno}
+            "format": library.doc_format,
+            "keywords": [{"name": item.name, "source": path(item.source), "line": item.lineno,
+                          "args": arguments(item.args), "doc": item.doc}
                          for item in library.keywords]}
+
+
+def arguments(specification):
+    prefixes = {"VAR_POSITIONAL": "*", "VAR_NAMED": "**"}
+    return [{"name": item.name, "kind": prefixes.get(str(item.kind), ""),
+             "default": item.default_repr,
+             "named": str(item.kind) in ("POSITIONAL_OR_NAMED", "NAMED_ONLY")}
+            for item in specification if item.name]
 
 
 def path(source):

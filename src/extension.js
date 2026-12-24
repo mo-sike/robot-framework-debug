@@ -3,6 +3,7 @@
 const os = require('os');
 const path = require('path');
 const vscode = require('vscode');
+const { registerCompletion } = require('./completion');
 const { registerDefinitions } = require('./definitions');
 const { variableAt } = require('./parser');
 const { inlineValuesProvider } = require('./inlineValues');
@@ -105,7 +106,11 @@ function activate(context) {
     vscode.commands.registerCommand('robotDebug.debugFile', startFile(false)),
     vscode.commands.registerCommand('robotDebug.runFile', startFile(true)),
   );
-  registerDefinitions(context);
+  const output = vscode.window.createOutputChannel('Robot Framework Debug');
+  context.subscriptions.push(output);
+  const report = (message) => output.appendLine(message);
+  registerDefinitions(context, report);
+  registerCompletion(context, report);
   registerRetry(context);
   return { ...registerTestExplorer(context), log: registerLog(context), inlineValuesProvider };
 }
