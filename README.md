@@ -58,9 +58,13 @@ Also available: `python`, `cwd`, `stopOnEntry`, `showLogMessages`, `enforceTimeo
 ```
 python test/test_adapter.py
 node --test test/parser.test.js
-npx @vscode/vsce package --no-dependencies --allow-missing-repository --skip-license
+npx @vscode/vsce package --no-dependencies
 ```
 
 `test/vscode/index.js` runs inside VS Code: start `Code --extensionDevelopmentPath=<this folder>
 --extensionTestsPath=<this folder>/test/vscode/index.js --user-data-dir <temp> test/fixtures` with
 `ROBOT_DEBUG_TEST_PYTHON` and `ROBOT_DEBUG_TEST_OUTPUT` set.
+
+## License
+
+[MIT](LICENSE)

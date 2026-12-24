@@ -24,7 +24,7 @@ function eventually(check, what) {
 }
 
 exports.run = async () => {
-  const extension = vscode.extensions.getExtension('local.robot-framework-debug');
+  const extension = vscode.extensions.getExtension('MohammedSaqlain.robot-framework-debug');
   const { controller, profiles, ready } = await extension.activate();
   await vscode.workspace.getConfiguration('robotDebug').update(
     'python', process.env.ROBOT_DEBUG_TEST_PYTHON, vscode.ConfigurationTarget.Global);
