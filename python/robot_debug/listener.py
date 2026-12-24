@@ -28,3 +28,6 @@ class DebugListener:
 
     def log_message(self, message):
         self._debugger.log_message(message)
+
+    def log_file(self, path):
+        self._debugger.channel.event("robotLogFile", path=str(path))

@@ -2,7 +2,7 @@
   "name": "robot-framework-debug",
   "displayName": "Robot Framework Runner & Debugger",
   "description": "Run and debug Robot Framework .robot test files: run button, breakpoints, step into keywords and Python code, variables, and pause on failure.",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "publisher": "mo-sike",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/mo-sike/robot-framework-debug.git" },
@@ -121,12 +121,19 @@
     ],
     "commands": [
       { "command": "robotDebug.debugFile", "title": "Debug Robot File", "category": "Robot", "icon": "$(debug-alt)" },
-      { "command": "robotDebug.runFile", "title": "Run Robot File", "category": "Robot", "icon": "$(play)" }
+      { "command": "robotDebug.runFile", "title": "Run Robot File", "category": "Robot", "icon": "$(play)" },
+      { "command": "robotDebug.runFailed", "title": "Rerun Failed Robot Tests", "category": "Robot", "icon": "$(run-errors)" },
+      { "command": "robotDebug.runTag", "title": "Run Robot Tests by Tag...", "category": "Robot", "icon": "$(tag)" },
+      { "command": "robotDebug.openLog", "title": "Open Latest Robot Log", "category": "Robot", "icon": "$(output)" }
     ],
     "menus": {
       "editor/title/run": [
         { "command": "robotDebug.runFile", "when": "resourceExtname == .robot", "group": "1_run@1" },
         { "command": "robotDebug.debugFile", "when": "resourceExtname == .robot", "group": "1_run@2" }
+      ],
+      "view/title": [
+        { "command": "robotDebug.runFailed", "when": "view == workbench.view.testing && robotDebug.hasFailedTests", "group": "navigation@50" },
+        { "command": "robotDebug.runTag", "when": "view == workbench.view.testing && workspaceFolderCount > 0", "group": "robot@1" }
       ],
       "commandPalette": [
         { "command": "robotDebug.runFile", "when": "resourceExtname == .robot" },

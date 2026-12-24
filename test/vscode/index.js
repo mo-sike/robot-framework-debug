@@ -25,7 +25,7 @@ function eventually(check, what) {
 
 exports.run = async () => {
   const extension = vscode.extensions.getExtension('mo-sike.robot-framework-debug');
-  const { controller, profiles, ready } = await extension.activate();
+  const { controller, profiles, ready, log, inlineValuesProvider } = await extension.activate();
   await vscode.workspace.getConfiguration('robotDebug').update(
     'python', process.env.ROBOT_DEBUG_TEST_PYTHON, vscode.ConfigurationTarget.Global);
   await vscode.workspace.getConfiguration('robotDebug').update(
@@ -47,6 +47,10 @@ exports.run = async () => {
   const value = await session.customRequest('evaluate',
     { expression: '${x}', frameId: frame, context: 'hover' });
   assert.strictEqual(value.result, '41');
+  const here = new vscode.Range(line, 0, line, 0);
+  const inline = await inlineValuesProvider.provideInlineValues(document, here,
+    { frameId: frame, stoppedLocation: here });
+  assert.deepStrictEqual(inline.map(({ text }) => text), ['${x} = 41']);
   await vscode.commands.executeCommand('workbench.action.debug.stepInto');
   await eventually(() => vscode.window.activeTextEditor
     && vscode.window.activeTextEditor.document.fileName.endsWith('common.resource'), 'step into');
@@ -109,4 +113,34 @@ exports.run = async () => {
   const source = new vscode.CancellationTokenSource();
   await profiles.run.runHandler(new vscode.TestRunRequest(include), source.token);
   assert.deepStrictEqual(results, { Simple: 'PASS', 'Unhandled Failure': 'FAIL' });
+  assert.strictEqual(path.basename(log.path), 'log.html');
+  assert.ok((await vscode.commands.getCommands(true)).includes('robotDebug.openLog'));
+
+  // Rerun only what failed
+  Object.keys(results).forEach((name) => delete results[name]);
+  await vscode.commands.executeCommand('robotDebug.runFailed');
+  assert.deepStrictEqual(results, { 'Unhandled Failure': 'FAIL' });
+
+  // Tags, also from __init__.robot
+  const failing = controller.items.get(
+    vscode.Uri.file(path.join(path.dirname(MAIN), 'failing', 'failures.robot')).toString());
+  const tags = {};
+  failing.children.forEach((item) => { tags[item.label] = item.tags.map(({ id }) => id); });
+  assert.deepStrictEqual(tags, {
+    'Handled Then Failed': ['from init', 'smoke', 'slow'], 'Unmatched Except': ['from init'],
+  });
+
+  // Run by tag
+  Object.keys(results).forEach((name) => delete results[name]);
+  await vscode.commands.executeCommand('robotDebug.runTag', ['Slow']);
+  assert.deepStrictEqual(results, { 'Handled Then Failed': 'FAIL' });
+
+  // Failures are located where they happened
+  const { createFailure } = require(path.join(extension.extensionPath, 'src', 'testExplorer'));
+  const [test] = include;
+  const failure = createFailure(test, 'text', [
+    { name: 'Fail', source: MAIN, line: 5 }, { name: 'Outer', source: MAIN, line: 9 }]);
+  assert.strictEqual(failure.location.range.start.line, 4);
+  assert.strictEqual(failure.stackTrace.length, 2);
+  assert.ok(createFailure(test, 'text', []).location.range.start.isEqual(test.range.start));
 };

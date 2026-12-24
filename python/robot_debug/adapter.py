@@ -30,7 +30,7 @@ CAPABILITIES = {
     ],
 }
 NEEDS_PAUSE = {"stackTrace", "scopes", "variables", "setVariable", "evaluate",
-               "exceptionInfo", "continue", "next", "stepIn", "stepOut"}
+               "exceptionInfo", "robotValues", "continue", "next", "stepIn", "stepOut"}
 
 
 class Adapter:

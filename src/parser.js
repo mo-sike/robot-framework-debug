@@ -2,29 +2,94 @@
 
 const SECTION = /^\*+\s*([^*]+?)\s*(\**\s*|\*+.*)$/;
 const TEST_SECTION = /^(test cases?|tasks?)$/i;
+const SETTING_SECTION = /^settings?$/i;
+const SUITE_TAGS = /^(test|task|force) tags$/i;
 
-/** Find tests and tasks. Returns [{ name, line, endLine }] with zero-based lines. */
-function findTests(text) {
+/**
+ * Find tests and tasks of a file, and the tags it gives to all of them.
+ * Returns { tests: [{ name, line, endLine, tags }], suiteTags }, with zero-based lines.
+ * `inherited` are the suite tags of `__init__.robot` files in parent folders.
+ */
+function parseSuite(text, inherited = []) {
   const tests = [];
-  let inTests = false;
+  const suiteTags = [];
+  const defaultTags = [];
+  let section = '';
+  let tags; // Where tags on a `...` continuation line go
   text.split(/\r?\n/).forEach((content, line) => {
-    const section = SECTION.exec(content);
-    if (section) {
-      inTests = TEST_SECTION.test(section[1]);
+    const header = SECTION.exec(content);
+    if (header) {
+      section = TEST_SECTION.test(header[1]) ? 'tests'
+        : SETTING_SECTION.test(header[1]) ? 'settings' : '';
+      tags = undefined;
       return;
     }
-    if (!inTests || !content.trim()) {
+    if (!section || !content.trim() || /^\s*#/.test(content)) {
       return;
     }
-    if (/^[\s#|]|^\.\.\./.test(content)) {
-      if (tests.length && /^\s/.test(content)) {
-        tests[tests.length - 1].endLine = line;
+    const cells = splitCells(content);
+    const isContinuation = cells[0] === '...';
+    if (section === 'settings') {
+      if (!isContinuation) {
+        tags = SUITE_TAGS.test(cells[0]) ? suiteTags
+          : /^default tags$/i.test(cells[0]) ? defaultTags : undefined;
+      }
+      if (tags) {
+        tags.push(...cells.slice(1));
       }
       return;
     }
-    tests.push({ name: content.split(/ {2,}|\t/)[0].trim(), line, endLine: line });
+    if (/^[\s|]/.test(content) || isContinuation) {
+      const test = tests[tests.length - 1];
+      if (test && /^\s/.test(content)) {
+        test.endLine = line;
+        if (!isContinuation) {
+          tags = /^\[tags\]$/i.test(cells[0]) ? (test.tags = []) : undefined;
+        }
+        if (tags) {
+          tags.push(...cells.slice(1));
+        }
+      }
+      return;
+    }
+    tags = undefined;
+    tests.push({ name: cells[0], line, endLine: line });
   });
-  return tests;
+  for (const test of tests) {
+    test.tags = effectiveTags([...inherited, ...suiteTags], test.tags || defaultTags);
+  }
+  return { tests, suiteTags };
+}
+
+function splitCells(content) {
+  const cells = content.trim().split(/ {2,}| *\t\s*/);
+  const comment = cells.findIndex((cell) => cell.startsWith('#'));
+  return comment < 0 ? cells : cells.slice(0, comment);
+}
+
+/** Like Robot: ignore case and spaces, `-tag` removes a tag, NONE means no tags. */
+function effectiveTags(suiteTags, testTags) {
+  const normalize = (tag) => tag.toLowerCase().replace(/ /g, '');
+  const removed = new Set(testTags.filter((tag) => /^-./.test(tag))
+    .map((tag) => normalize(tag.slice(1))));
+  const tags = new Map();
+  for (const tag of [...suiteTags, ...testTags]) {
+    const key = normalize(tag);
+    if (key && key !== 'none' && !/^-./.test(tag) && !key.startsWith('robot:')
+        && !removed.has(key) && !tags.has(key)) {
+      tags.set(key, tag);
+    }
+  }
+  return [...tags.values()];
+}
+
+/** Plain variables on a line, e.g. `${x}` but not `${x + 1}`: [{ name, start, end }]. */
+function variablesIn(text) {
+  if (/^\s*#/.test(text)) {
+    return [];
+  }
+  return [...text.matchAll(/(?<!\\)[$@&]\{[^${}[\]@&%\\]+\}/g)].map((match) => (
+    { name: match[0], start: match.index, end: match.index + match[0].length }));
 }
 
 /** Find the variable at a column, e.g. `${user}[name]`. Returns { start, end } or undefined. */
@@ -65,4 +130,4 @@ function escapePattern(name) {
   return name.replace(/[[*?]/g, '[$&]');
 }
 
-module.exports = { findTests, variableAt, escapePattern };
+module.exports = { parseSuite, variablesIn, variableAt, escapePattern };

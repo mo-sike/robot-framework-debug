@@ -6,7 +6,7 @@ import signal
 
 from .breakpoints import Breakpoints
 from .pycode import PythonTracer
-from .variables import VariableView
+from .variables import VariableView, render
 
 # Keywords that handle the failure of the keyword they run.
 CATCHING = {
@@ -28,6 +28,15 @@ class Entry:
         self.scope = scope
         self.python_depth = python_depth  # Python frames below this keyword
         self.failure_reported = False
+        self.failures = []  # Failures of the keywords run by this one
+
+
+class Failure:
+    """Where a keyword failed: calls from the innermost one outwards."""
+
+    def __init__(self, trace, handled=False):
+        self.trace = trace
+        self.handled = handled  # by EXCEPT
 
 
 class Frame:
@@ -57,6 +66,8 @@ class Debugger:
         self.suites = []
         self.test = None
         self.failure = ""
+        self.failures = []  # Of the running test, outside other keywords
+        self.suite_failures = []  # One list per running suite, from its setup
         self.evaluating = None  # Log messages collected while a console keyword runs.
         self.view = None
 
@@ -64,17 +75,25 @@ class Debugger:
 
     def start_suite(self, name, attrs):
         self.suites.append((attrs.get("longname") or name, attrs.get("source")))
+        self.suite_failures.append([])
         self.python.sync()
 
     def end_suite(self):
         self.suites.pop()
+        self.suite_failures.pop()
 
     def start_test(self, name, attrs):
         self.test = (name, attrs.get("source"), attrs.get("lineno"))
+        self.failures = []
         self.channel.event("robotTestStarted", **self._test_info(name, attrs))
 
     def end_test(self, name, attrs):
-        self.channel.event("robotTestEnded", status=attrs["status"],
+        trace = []
+        if attrs["status"] == "FAIL":
+            # Without a failure of its own, the test failed because of a suite setup.
+            trace = next(filter(None, map(first_failure, [self.failures, *self.suite_failures])),
+                         [])
+        self.channel.event("robotTestEnded", status=attrs["status"], trace=trace,
                            message=attrs.get("message", ""),
                            elapsed=attrs.get("elapsedtime", 0),
                            **self._test_info(name, attrs))
@@ -108,6 +127,8 @@ class Debugger:
         if self.evaluating is not None:
             return
         entry = self.entries[-1]
+        if attrs.get("status") == "FAIL":
+            self._record_failure(entry)
         if self.enabled and attrs.get("status") == "FAIL":
             if not entry.failure_reported and self._should_break_on_failure(entry):
                 entry.failure_reported = True
@@ -115,6 +136,19 @@ class Debugger:
             if entry.failure_reported and len(self.entries) > 1:
                 self.entries[-2].failure_reported = True
         self.entries.pop()
+
+    def _record_failure(self, entry):
+        trace = list(first_failure(entry.failures))
+        call = {"name": entry.name, "source": entry.source, "line": entry.line}
+        is_keyword = entry.kind in ("KEYWORD", "SETUP", "TEARDOWN")
+        if not trace or is_keyword and (trace[-1]["source"], trace[-1]["line"]) != (
+                entry.source, entry.line):
+            trace.append(call)
+        if len(self.entries) > 1:
+            failures = self.entries[-2].failures
+        else:
+            failures = self.failures if self.test else self.suite_failures[-1]
+        failures.append(Failure(trace, entry.kind == "TRY" and self._catches(entry)))
 
     def log_message(self, message):
         text, level = message["message"], message["level"]
@@ -299,6 +333,14 @@ class Debugger:
             value = self._context().variables.replace_scalar(text)
         return self.view.assign(reference, name, value)
 
+    def on_robotValues(self, args):
+        """Values shown beside the code. Unlike `evaluate`, this only looks up existing
+        variables, so showing them never runs any code of the user."""
+        scope = self.view.frames[args["frameId"] - 1].scope
+        found = scope.as_dict(decoration=False) if scope else {}
+        return {"values": {name: render(found[name[2:-1]]) for name in args["names"]
+                           if name[2:-1] in found}}
+
     # Evaluation
 
     def on_evaluate(self, args):
@@ -371,6 +413,13 @@ class Debugger:
         self.channel.print(text, category, **body)
 
 
+
+
+def first_failure(failures):
+    """Trace of the failure that matters: a later one is usually from a teardown."""
+    if not failures:
+        return []
+    return next((item for item in failures if not item.handled), failures[-1]).trace
 
 
 def evaluate_python(text, frame, allow_statement=False):

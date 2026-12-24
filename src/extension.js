@@ -4,6 +4,8 @@ const os = require('os');
 const path = require('path');
 const vscode = require('vscode');
 const { variableAt } = require('./parser');
+const { inlineValuesProvider } = require('./inlineValues');
+const { registerLog } = require('./log');
 const { findPython } = require('./python');
 const { registerTestExplorer } = require('./testExplorer');
 
@@ -87,10 +89,11 @@ function activate(context) {
     vscode.debug.registerDebugConfigurationProvider(TYPE, configurationProvider),
     vscode.debug.registerDebugAdapterDescriptorFactory(TYPE, adapterFactory),
     vscode.languages.registerEvaluatableExpressionProvider(LANGUAGE, hoverProvider),
+    vscode.languages.registerInlineValuesProvider(LANGUAGE, inlineValuesProvider),
     vscode.commands.registerCommand('robotDebug.debugFile', startFile(false)),
     vscode.commands.registerCommand('robotDebug.runFile', startFile(true)),
   );
-  return registerTestExplorer(context);
+  return { ...registerTestExplorer(context), log: registerLog(context), inlineValuesProvider };
 }
 
 module.exports = { activate };

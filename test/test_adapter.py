@@ -22,6 +22,8 @@ COMMON = os.path.join(HERE, "fixtures", "common.resource")
 
 LIBRARY = os.path.join(HERE, "fixtures", "ShopLibrary.py")
 SHOP = os.path.join(HERE, "fixtures", "shop.robot")
+FAILING = os.path.join(HERE, "fixtures", "failing", "failures.robot")
+SETUP = os.path.join(HERE, "fixtures", "failing", "setup.robot")
 
 
 def line_of(path, text):
@@ -39,6 +41,8 @@ class Client:
         self.events = queue.Queue()
         self.output = ""
         self.results = {}
+        self.traces = {}
+        self.log = None
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
@@ -55,6 +59,11 @@ class Client:
                 self.output += message["body"]["output"]
             elif message["event"] == "robotTestEnded":
                 self.results[message["body"]["name"]] = message["body"]["status"]
+                self.traces[message["body"]["name"]] = [
+                    (call["name"].split(".")[-1], os.path.normcase(call["source"]), call["line"])
+                    for call in message["body"]["trace"]]
+            elif message["event"] == "robotLogFile":
+                self.log = message["body"]["path"]
             else:
                 self.events.put(message)
 
@@ -343,6 +352,44 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(self.step("stepOut"), line_of(SHOP, "Log    end"))
         self.resume()
         self.finish()
+
+    def calls(self, *expected):
+        return [(name, os.path.normcase(path), line_of(path, text))
+                for name, path, text in expected]
+
+    def test_failures_are_located(self):
+        for no_debug in (True, False):
+            self.start("*", target=FAILING, filters=[], noDebug=no_debug)
+            self.finish(2)
+            self.assertEqual(self.client.traces["Handled Then Failed"], self.calls(
+                ("Fail", COMMON, "Broken on purpose"),
+                ("Failing Keyword", FAILING, "        Failing Keyword"),
+                ("Outer", FAILING, "    Outer")))
+            self.assertEqual(self.client.traces["Unmatched Except"], self.calls(
+                ("Fail", FAILING, "Fail    unmatched")))
+            self.assertEqual(os.path.normcase(self.client.log),
+                             os.path.normcase(os.path.join(self.outputdir, "log.html")))
+            self.assertTrue(os.path.exists(self.client.log))
+
+    def test_failed_suite_setup_is_located(self):
+        self.start("*", target=SETUP, filters=[])
+        self.finish(1)
+        self.assertEqual(self.client.traces["Never Run"], self.calls(
+            ("Fail", SETUP, "Fail    setup"), ("Broken Setup", SETUP, "Suite Setup")))
+
+    def test_passed_test_has_no_failure_location(self):
+        self.start("Handled Failures")
+        self.finish()
+        self.assertEqual(self.client.traces, {"Handled Failures": []})
+
+    def test_values_beside_the_code(self):
+        self.start("Simple", [(MAIN, line_of(MAIN, "Should Be Equal"))])
+        self.stopped()
+        names = ["${x}", "${RESULT}", "${suite_var}", "${nope}", "${PERSON}"]
+        values = self.client.request("robotValues", frameId=self.frames[0]["id"],
+                                     names=names)["values"]
+        self.assertEqual(set(values), set(names) - {"${nope}"})
+        self.assertEqual([values[name] for name in names[:3]], ["41", "42", "'from suite'"])
 
     def test_no_orphan_when_editor_disappears(self):
         self.start("Long Running")
